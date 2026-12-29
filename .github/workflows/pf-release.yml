@@ -16,6 +16,11 @@ on:
         required: false
         default: false
         type: boolean
+      macos:
+        description: "Build macOS (needs macOS runners to be allowed for the repository)"
+        required: false
+        default: true
+        type: boolean
   push:
     tags:
       - "pf-v*"
@@ -38,6 +43,8 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       publish: ${{ steps.v.outputs.publish }}
+      macos: ${{ steps.v.outputs.macos }}
+      matrix: ${{ steps.v.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
       - id: v
@@ -45,6 +52,7 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_PUBLISH: ${{ inputs.publish }}
+          INPUT_MACOS: ${{ inputs.macos }}
         run: |
           set -euo pipefail
           cargo_version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
@@ -64,7 +72,19 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
-          echo "Version $version, publish=$publish"
+          # Tag pushes always build macOS; a manual run can turn it off.
+          macos="${INPUT_MACOS:-true}"
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          matrix='{"target":"x86_64-pc-windows-msvc","os":"windows-latest","kind":"windows","test":true,"smoke":true}'
+          matrix+=',{"target":"aarch64-pc-windows-msvc","os":"windows-11-arm","kind":"windows","test":true,"smoke":true}'
+          matrix+=',{"target":"x86_64-unknown-linux-musl","os":"ubuntu-24.04","kind":"zig","test":true,"smoke":true}'
+          matrix+=',{"target":"aarch64-unknown-linux-musl","os":"ubuntu-24.04","kind":"zig","test":false,"smoke":false}'
+          if [ "$macos" = "true" ]; then
+            matrix+=',{"target":"x86_64-apple-darwin","os":"macos-14","kind":"macos","test":false,"smoke":true}'
+            matrix+=',{"target":"aarch64-apple-darwin","os":"macos-14","kind":"macos","test":true,"smoke":true}'
+          fi
+          echo "matrix=[$matrix]" >> "$GITHUB_OUTPUT"
+          echo "Version $version, publish=$publish, macos=$macos"
 
   build:
     name: Build ${{ matrix.target }}
@@ -73,13 +93,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { target: x86_64-pc-windows-msvc,   os: windows-latest,  kind: windows, test: true,  smoke: true }
-          - { target: aarch64-pc-windows-msvc,  os: windows-11-arm,  kind: windows, test: true,  smoke: true }
-          - { target: x86_64-unknown-linux-musl,  os: ubuntu-24.04,  kind: zig, test: true,  smoke: true }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04,  kind: zig, test: false, smoke: false }
-          - { target: x86_64-apple-darwin,      os: macos-14,        kind: macos, test: false, smoke: true }
-          - { target: aarch64-apple-darwin,     os: macos-14,        kind: macos, test: true,  smoke: true }
+        include: ${{ fromJSON(needs.meta.outputs.matrix) }}
     env:
       VERSION: ${{ needs.meta.outputs.version }}
       TARGET: ${{ matrix.target }}
@@ -180,6 +194,7 @@ jobs:
   universal-macos:
     name: macOS universal
     needs: [meta, build]
+    if: needs.meta.outputs.macos == 'true'
     runs-on: macos-14
     env:
       VERSION: ${{ needs.meta.outputs.version }}
@@ -214,6 +229,8 @@ jobs:
   checksums:
     name: Checksums and release
     needs: [meta, build, universal-macos]
+    # Runs when macOS was skipped on purpose, but not when anything failed.
+    if: ${{ !cancelled() && needs.build.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.universal-macos.result) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

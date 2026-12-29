@@ -6,6 +6,7 @@
 2. On GitHub go to **Actions > pf-release > Run workflow**.
    - `version`: leave empty to use the version in `Cargo.toml`. A value such as `0.2.0` or `pf-v0.2.0` is accepted; if it differs from `Cargo.toml`, the workflow warns that the binary will still report the `Cargo.toml` version.
    - `publish`: tick it to also create the GitHub Release `pf-v<version>`. Leave it off to get the archives as workflow artifacts only (a dry run).
+   - `macos`: on by default. Turn it off to release Windows and Linux only, for example while macOS runners are not allowed for the repository.
 3. Wait for the jobs to finish and check the summary.
 
 Pushing a tag named `pf-v<version>` does the same and **always publishes**:
