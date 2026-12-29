@@ -1,0 +1,251 @@
+name: pf-release
+
+# One click: Actions > pf-release > Run workflow. Builds pf for Windows, Linux and macOS and uploads the archives
+# plus SHA256SUMS as workflow artifacts. Tick "publish" (or push a pf-v* tag) to also create a GitHub Release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release (empty = version in Cargo.toml)"
+        required: false
+        default: ""
+        type: string
+      publish:
+        description: "Create a GitHub Release (otherwise artifacts only)"
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - "pf-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pf-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  meta:
+    name: Resolve version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          cargo_version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#pf-v}"
+            publish=true
+          else
+            version="${INPUT_VERSION:-$cargo_version}"
+            version="${version#pf-v}"; version="${version#v}"
+            publish="${INPUT_PUBLISH:-false}"
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then
+            echo "::error::Invalid version '$version'"; exit 1
+          fi
+          if [ "$version" != "$cargo_version" ]; then
+            echo "::warning::Release version $version differs from Cargo.toml ($cargo_version); the binary will report $cargo_version"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "Version $version, publish=$publish"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: meta
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc,   os: windows-latest,  kind: windows, test: true,  smoke: true }
+          - { target: aarch64-pc-windows-msvc,  os: windows-11-arm,  kind: windows, test: true,  smoke: true }
+          - { target: x86_64-unknown-linux-musl,  os: ubuntu-24.04,  kind: zig, test: true,  smoke: true }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04,  kind: zig, test: false, smoke: false }
+          - { target: x86_64-apple-darwin,      os: macos-14,        kind: macos, test: false, smoke: true }
+          - { target: aarch64-apple-darwin,     os: macos-14,        kind: macos, test: true,  smoke: true }
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          rustup default stable
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install zig and cargo-zigbuild
+        if: matrix.kind == 'zig'
+        shell: bash
+        run: |
+          python3 -m pip install --user ziglang==0.13.0
+          cargo install cargo-zigbuild --locked --version 0.19.8
+          echo "$(python3 -c 'import ziglang,os;print(os.path.dirname(ziglang.__file__))')" >> "$GITHUB_PATH"
+
+      - name: Test
+        if: matrix.test
+        shell: bash
+        run: cargo test --locked
+
+      - name: Build
+        shell: bash
+        run: |
+          if [ "${{ matrix.kind }}" = "zig" ]; then
+            cargo zigbuild --release --locked --target "$TARGET"
+          else
+            cargo build --release --locked --target "$TARGET"
+          fi
+
+      - name: Smoke test
+        if: matrix.smoke
+        shell: bash
+        run: |
+          exe="target/$TARGET/release/pf"
+          [ "${{ matrix.kind }}" = "windows" ] && exe="$exe.exe"
+          "$exe" --version
+          "$exe" --help > /dev/null
+
+      - name: Check static linking (Linux)
+        if: matrix.kind == 'zig'
+        shell: bash
+        run: |
+          file "target/$TARGET/release/pf"
+          if readelf -d "target/$TARGET/release/pf" | grep -q NEEDED; then
+            echo "::error::binary is dynamically linked"; exit 1
+          fi
+
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="pf-${VERSION}-${TARGET}"
+          mkdir -p "stage/$name" out
+          if [ "${{ matrix.kind }}" = "windows" ]; then
+            cp "target/$TARGET/release/pf.exe" "stage/$name/"
+          else
+            cp "target/$TARGET/release/pf" "stage/$name/"
+          fi
+          cp README.md "stage/$name/"
+          cp -r docs "stage/$name/"
+          printf 'pf %s\nPrivate software, all rights reserved (see Cargo.toml: license = "UNLICENSED").\n' "$VERSION" > "stage/$name/LICENSE.txt"
+          if [ "${{ matrix.kind }}" = "windows" ]; then
+            pwsh -NoProfile -Command "Compress-Archive -Path 'stage/$name' -DestinationPath 'out/$name.zip'"
+          else
+            tar -C stage -czf "out/$name.tar.gz" "$name"
+          fi
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pf-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+
+      # Keep the raw macOS binaries for the universal build.
+      - name: Keep macOS binary
+        if: matrix.kind == 'macos'
+        shell: bash
+        run: mkdir -p raw && cp "target/$TARGET/release/pf" "raw/pf-$TARGET"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.kind == 'macos'
+        with:
+          name: raw-${{ matrix.target }}
+          path: raw/*
+          if-no-files-found: error
+
+  universal-macos:
+    name: macOS universal
+    needs: [meta, build]
+    runs-on: macos-14
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: raw-*-apple-darwin
+          path: raw
+          merge-multiple: true
+      - name: lipo and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="pf-${VERSION}-universal-apple-darwin"
+          mkdir -p "stage/$name" out
+          lipo -create -output "stage/$name/pf" raw/pf-x86_64-apple-darwin raw/pf-aarch64-apple-darwin
+          chmod +x "stage/$name/pf"
+          lipo -info "stage/$name/pf"
+          "stage/$name/pf" --version
+          cp README.md "stage/$name/"
+          cp -r docs "stage/$name/"
+          printf 'pf %s\nPrivate software, all rights reserved (see Cargo.toml: license = "UNLICENSED").\n' "$VERSION" > "stage/$name/LICENSE.txt"
+          tar -C stage -czf "out/$name.tar.gz" "$name"
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pf-universal-apple-darwin
+          path: out/*
+          if-no-files-found: error
+
+  checksums:
+    name: Checksums and release
+    needs: [meta, build, universal-macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      PUBLISH: ${{ needs.meta.outputs.publish }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pf-*
+          path: dist
+          merge-multiple: true
+      - name: SHA256SUMS
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          ls -l
+          sha256sum pf-* > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SHA256SUMS
+          path: dist/SHA256SUMS
+      - name: Create GitHub Release
+        if: env.PUBLISH == 'true'
+        run: |
+          set -euo pipefail
+          tag="pf-v${VERSION}"
+          gh release create "$tag" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "pf ${VERSION}" \
+            --notes "Command-line client for Pocketful. Install: see README.md. Verify downloads against SHA256SUMS."
