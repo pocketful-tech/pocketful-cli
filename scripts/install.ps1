@@ -5,6 +5,7 @@ Install pf (Pocketful CLI) on Windows.
   $env:PF_INSTALL_DIR  install directory (default %LOCALAPPDATA%\pf\bin)
   $env:GITHUB_TOKEN    optional; raises the GitHub API rate limit
 #>
+Write-Host 'Installing Pocketful CLI (pf) ...'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -15,7 +16,8 @@ $dir = if ($env:PF_INSTALL_DIR) { $env:PF_INSTALL_DIR } else { Join-Path $env:LO
 $token = if ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } else { $env:GH_TOKEN }
 $api = "https://api.github.com/repos/$repo"
 
-function Fail($m) { Write-Host "error: $m" -ForegroundColor Red; exit 1 }
+# Throw, never exit: under `irm | iex` this runs in the caller's session, and exit would close their window.
+function Fail($m) { throw "pf install failed: $m" }
 
 $arch = $env:PROCESSOR_ARCHITEW6432
 if (-not $arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
@@ -30,7 +32,7 @@ if ($token) { $headers['Authorization'] = "Bearer $token" }
 
 if (-not $version) {
   Write-Host "Looking up the latest pf release in $repo ..."
-  try { $rels = Invoke-RestMethod -Headers $headers -Uri "$api/releases?per_page=50" }
+  try { $rels = Invoke-RestMethod -UseBasicParsing -Headers $headers -Uri "$api/releases?per_page=50" }
   catch { Fail "could not list releases (rate limited? set GITHUB_TOKEN): $($_.Exception.Message)" }
   $rel = $rels | Where-Object { $_.tag_name -like 'pf-v*' -and -not $_.draft } | Select-Object -First 1
   if (-not $rel) { Fail "no pf-v* release found in $repo" }
@@ -45,13 +47,13 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
   function Get-Asset($name, $out) {
     if ($token) {
-      $r = Invoke-RestMethod -Headers $headers -Uri "$api/releases/tags/$tag"
+      $r = Invoke-RestMethod -UseBasicParsing -Headers $headers -Uri "$api/releases/tags/$tag"
       $a = $r.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
       if (-not $a) { Fail "asset $name not found in release $tag" }
       $h = $headers.Clone(); $h['Accept'] = 'application/octet-stream'
-      Invoke-WebRequest -Headers $h -Uri $a.url -OutFile $out
+      Invoke-WebRequest -UseBasicParsing -Headers $h -Uri $a.url -OutFile $out
     } else {
-      Invoke-WebRequest -Headers $headers -Uri "https://github.com/$repo/releases/download/$tag/$name" -OutFile $out
+      Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri "https://github.com/$repo/releases/download/$tag/$name" -OutFile $out
     }
   }
 
