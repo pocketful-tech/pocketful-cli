@@ -4,6 +4,17 @@ All notable changes to Pocketful CLI are listed here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-29
+
+### Added
+
+- The installers offer to sign in at the end and open the terminal. Set `PF_NO_LAUNCH=1` to skip.
+- New sign-in screen: a QR code on the left that loads and refreshes by itself, and password or email code plus MPIN on the right. Whichever finishes first signs in. `Ctrl-R` ticks read-only and `Ctrl-N` gets a new QR code.
+
+### Fixed
+
+- Windows installer: an error closed the PowerShell window instead of showing the message. Downloads now work on Windows PowerShell 5.1 everywhere.
+
 ## [0.1.0] - 2026-12-29
 
 First public release.
@@ -31,5 +42,6 @@ First public release.
 - Single binaries for Windows, Linux (static musl) and macOS, on x64 and ARM64.
 - One-line installers that check SHA-256 hashes.
 
-[Unreleased]: https://github.com/pocketful-tech/pocketful-cli/compare/pf-v0.1.0...HEAD
+[Unreleased]: https://github.com/pocketful-tech/pocketful-cli/compare/pf-v0.1.1...HEAD
+[0.1.1]: https://github.com/pocketful-tech/pocketful-cli/compare/pf-v0.1.0...pf-v0.1.1
 [0.1.0]: https://github.com/pocketful-tech/pocketful-cli/releases/tag/pf-v0.1.0

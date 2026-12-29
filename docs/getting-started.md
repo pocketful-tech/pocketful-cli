@@ -23,6 +23,8 @@ irm https://raw.githubusercontent.com/pocketful-tech/pocketful-cli/production/sc
 | Linux, macOS | `~/.local/bin/pf` | Prints a reminder if the folder is not on your `PATH` |
 | Windows | `%LOCALAPPDATA%\pf\bin\pf.exe` | Adds the folder to your user `PATH`; open a new terminal afterwards |
 
+At the end, the installer asks **Sign in and open Pocketful CLI now?** Press Enter, and the terminal opens on the sign-in screen: scan the QR code with the Pocketful app, or use your password or an email code, then your MPIN. Set `PF_NO_LAUNCH=1` to skip the question, for example in scripts.
+
 Installer options are environment variables:
 
 | Variable | Meaning |
@@ -30,6 +32,7 @@ Installer options are environment variables:
 | `PF_VERSION` | Version to install, without the `pf-v` prefix. Default: the latest `pf-v*` release |
 | `PF_INSTALL_DIR` | Install folder |
 | `PF_REPO` | GitHub repository to download from (default `pocketful-tech/pocketful-cli`) |
+| `PF_NO_LAUNCH` | Set it to skip the "sign in now?" question at the end |
 | `GITHUB_TOKEN` | Optional. Raises the GitHub API rate limit if the installer gets refused |
 
 ### Manual download

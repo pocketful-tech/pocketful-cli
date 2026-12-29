@@ -3,6 +3,7 @@
 #   PF_REPO         GitHub repo (default pocketful-tech/pocketful-cli)
 #   PF_VERSION      version without the pf-v prefix (default: latest pf-v* release)
 #   PF_INSTALL_DIR  install directory (default ~/.local/bin)
+#   PF_NO_LAUNCH    set to skip the "sign in now?" question at the end
 #   GITHUB_TOKEN    optional; raises the GitHub API rate limit
 set -eu
 
@@ -118,4 +119,13 @@ case ":$PATH:" in
     say "$PF_INSTALL_DIR is not on your PATH. Add this to your shell profile:"
     say "  export PATH=\"$PF_INSTALL_DIR:\$PATH\"" ;;
 esac
-say "Run 'pf login' to get started."
+# Offer to sign in right away. `curl | sh` reads the script from stdin, so ask on the terminal itself.
+if [ -z "${PF_NO_LAUNCH:-}" ] && [ -t 1 ] && { : </dev/tty; } 2>/dev/null; then
+  printf 'Sign in and open Pocketful CLI now? [Y/n] '
+  read -r answer </dev/tty || answer=n
+  case "$answer" in
+    [nN]*) ;;
+    *) "$PF_INSTALL_DIR/pf" tui </dev/tty >/dev/tty 2>&1 || true ;;
+  esac
+fi
+say "Run 'pf' any time to open the terminal, or 'pf --help' for commands."

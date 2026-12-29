@@ -400,7 +400,21 @@ An 80 x 24 window is enough for every screen. Bigger is better: the screenshots 
 
 ## Sign-in inside the terminal
 
-With no saved session for the profile, a sign-in dialog opens: `1` scan a QR code with the Pocketful app, `2` client id + password + MPIN, `3` email one-time code, `4` quit and use `pf login`. Typed secrets are masked and wiped after they are sent. Only the session token is saved. Press `r` on the first screen to tick **Read-only** before you choose a method: the profile is then saved read-only, exactly like `pf login --read-only`.
+With no saved session for the profile, the sign-in screen opens. It has two sides, and whichever you finish first signs you in and opens the terminal:
+
+- **Left: QR code.** It loads by itself. Scan it with the Pocketful app and approve; no password is needed. It refreshes every minute. `Ctrl-N` asks for a new one. If the window is too small for the code, the screen says how big it must be and saves the code as an image you can scan instead.
+- **Right: form.** **Password** (client id or email, then password) or **Email code** (a one-time code sent to your registered email). Both then ask for your MPIN, or for a new MPIN if the account needs one. Shift-Tab to the method switch and use the arrow keys, or click it.
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift-Tab` | Next / previous field |
+| `Enter` | Next field, or continue |
+| `Esc` | One step back (from MPIN to the first step) |
+| `Ctrl-R` | Tick **Read-only**: the profile is saved read-only, exactly like `pf login --read-only` |
+| `Ctrl-N` | New QR code |
+| `Ctrl-C` | Quit |
+
+Typed secrets are masked and wiped after they are sent. Only the session token is saved.
 
 To use another profile, start with `pf -P NAME tui`.
 

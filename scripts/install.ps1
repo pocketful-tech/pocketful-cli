@@ -3,6 +3,7 @@ Install pf (Pocketful CLI) on Windows.
   $env:PF_REPO         GitHub repo (default pocketful-tech/pocketful-cli)
   $env:PF_VERSION      version without the pf-v prefix (default: latest pf-v* release)
   $env:PF_INSTALL_DIR  install directory (default %LOCALAPPDATA%\pf\bin)
+  $env:PF_NO_LAUNCH    set to skip the "sign in now?" question at the end
   $env:GITHUB_TOKEN    optional; raises the GitHub API rate limit
 #>
 Write-Host 'Installing Pocketful CLI (pf) ...'
@@ -87,4 +88,10 @@ if ($parts -notcontains $dir) {
   $env:Path = "$env:Path;$dir"
   Write-Host "Added $dir to your user PATH. Open a new terminal for it to take effect everywhere."
 }
-Write-Host "Run 'pf login' to get started."
+# Offer to sign in right away: the terminal opens on the sign-in screen (QR code or password, then MPIN).
+$canAsk = [Environment]::UserInteractive -and -not $env:PF_NO_LAUNCH -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected
+if ($canAsk) {
+  $answer = Read-Host 'Sign in and open Pocketful CLI now? [Y/n]'
+  if ($answer -notmatch '^\s*n') { & (Join-Path $dir 'pf.exe') tui }
+}
+Write-Host "Run 'pf' any time to open the terminal, or 'pf --help' for commands."

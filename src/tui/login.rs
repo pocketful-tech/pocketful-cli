@@ -1,6 +1,8 @@
 //! Sign-in screen shown when there is no valid session.
 //!
-//! Three ways in, all following the request sequences of `pf login`:
+//! One screen, two columns: a QR code on the left that loads and refreshes by itself, and a form on the right
+//! (password or email code, then MPIN). Whichever finishes first signs in and the terminal opens. All of them follow
+//! the request sequences of `pf login`:
 //! - QR code: the websocket exchange of `qr::login`, split into short jobs (open, then poll) so the UI thread never
 //!   blocks; the code is drawn with half-block characters on a white background so a phone can scan it.
 //! - Client id (or email) + password + MPIN, including the "set a new MPIN" step.
@@ -19,7 +21,7 @@ use crate::tui::palette::input::{Input, wipe};
 use crate::tui::widgets::{centered, hint_line, modal_frame, spinner};
 use crate::util::s;
 use ratatui::Frame;
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -356,10 +358,10 @@ fn qr_poll_job(app: &mut App, mut ws: Ws, mut last_qr: Instant) -> Result<Out> {
 
 /* ------------------------------------------------------------------ the modal */
 
+/// The right-hand side of the sign-in screen. The QR code on the left runs by itself the whole time, so whichever
+/// way finishes first signs in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Screen {
-    Menu,
-    Qr,
     Cred,
     Email,
     Otp,
@@ -367,12 +369,16 @@ enum Screen {
     SetMpin,
 }
 
-const MENU: [&str; 4] =
-    ["Scan a QR code with the Pocketful app", "Client id, password and MPIN", "Email one-time code", "Quit and use `pf login` in the shell"];
+/// Module count assumed for layout until the first code arrives.
+const QR_GUESS: usize = 33;
+/// Width of the form column.
+const FORM_W: u16 = 46;
+/// Height of the form column (chips, intro, two fields, status, footnote).
+const FORM_H: u16 = 19;
 
 struct Login {
     screen: Screen,
-    menu: usize,
+    /// Right-side focus. On the first step 0 is the method switch (Password / Email code) and the fields follow.
     focus: usize,
     id: Input,
     password: Input,
@@ -385,13 +391,19 @@ struct Login {
     seq: u64,
     challenge: Option<Challenge>,
     otp_ref: Option<(String, String)>,
-    // QR
+    // QR side: its own sequence, status and error, independent of the form.
+    qseq: u64,
+    qr_busy: bool,
+    qr_err: Option<(String, Option<String>)>,
     ws: Option<Ws>,
     last_qr: Instant,
     qr_started: Instant,
     code: Option<Code>,
     saved_png: Option<std::path::PathBuf>,
     profile: String,
+    // Hit areas from the last frame, for the mouse.
+    chip_rects: [Rect; 2],
+    field_rects: Vec<Rect>,
 }
 
 impl Drop for Login {
@@ -406,11 +418,11 @@ impl Drop for Login {
 }
 
 impl Login {
+    /// Opens on the password form with the QR code already loading beside it.
     fn new(cx: &Cx) -> Login {
-        Login {
-            screen: Screen::Menu,
-            menu: 0,
-            focus: 0,
+        let mut m = Login {
+            screen: Screen::Cred,
+            focus: 1,
             id: Input::new(),
             password: Input::masked(),
             email: Input::new(),
@@ -422,17 +434,24 @@ impl Login {
             seq: 0,
             challenge: None,
             otp_ref: None,
+            qseq: 0,
+            qr_busy: false,
+            qr_err: None,
             ws: None,
             last_qr: Instant::now(),
             qr_started: Instant::now(),
             code: None,
             saved_png: None,
             profile: cx.g.profile.clone().unwrap_or_else(|| "default".into()),
-        }
+            chip_rects: [Rect::ZERO; 2],
+            field_rects: vec![],
+        };
+        m.start_qr(cx);
+        m
     }
 
-    /// Forget everything typed and any pending flow; back to the menu.
-    fn reset(&mut self) {
+    /// Forget everything typed on the right and any pending form step; show `screen`. The QR side is untouched.
+    fn reset_form(&mut self, screen: Screen) {
         self.seq += 1;
         self.busy = None;
         self.err = None;
@@ -441,12 +460,29 @@ impl Login {
         }
         self.challenge = None;
         self.otp_ref = None;
-        if let Some(mut ws) = self.ws.take() {
-            ws.close();
+        self.screen = screen;
+        self.focus = if self.has_chips() { 1 } else { 0 };
+    }
+
+    fn has_chips(&self) -> bool {
+        matches!(self.screen, Screen::Cred | Screen::Email)
+    }
+
+    /// Switch between Password and Email code (first step only).
+    fn set_method(&mut self, s: Screen) {
+        if self.screen != s && self.has_chips() && self.busy.is_none() {
+            self.reset_form(s);
         }
-        self.code = None;
-        self.focus = 0;
-        self.screen = Screen::Menu;
+    }
+
+    /// Esc: one step back on the right side.
+    fn back(&mut self) {
+        match self.screen {
+            Screen::Otp => self.reset_form(Screen::Email),
+            Screen::Mpin | Screen::SetMpin => self.reset_form(Screen::Cred),
+            s if self.busy.is_some() => self.reset_form(s),
+            _ => {}
+        }
     }
 
     fn tag(&self, kind: &str) -> String {
@@ -458,22 +494,28 @@ impl Login {
         self.err = Some((e.to_string(), hint));
     }
 
-    /* ---- actions */
+    /* ---- QR side */
 
     fn start_qr(&mut self, cx: &Cx) {
-        self.reset();
-        self.screen = Screen::Qr;
+        self.qseq += 1;
+        if let Some(mut ws) = self.ws.take() {
+            ws.close();
+        }
+        self.code = None;
+        self.qr_err = None;
+        self.qr_busy = true;
         self.qr_started = Instant::now();
-        self.busy = Some("Contacting the sign-in service");
-        cx.jobs.spawn(ID, self.tag("qro"), qr_open_job);
+        cx.jobs.spawn(ID, format!("qro:{}", self.qseq), qr_open_job);
     }
 
     fn poll_qr(&mut self, cx: &Cx) {
         let Some(ws) = self.ws.take() else { return };
         let last = self.last_qr;
-        self.busy = Some("Waiting for approval");
-        cx.jobs.spawn(ID, self.tag("qrp"), move |app| qr_poll_job(app, ws, last));
+        self.qr_busy = true;
+        cx.jobs.spawn(ID, format!("qrp:{}", self.qseq), move |app| qr_poll_job(app, ws, last));
     }
+
+    /* ---- form side */
 
     fn submit_password(&mut self, cx: &Cx) {
         let id = self.id.value().trim().to_string();
@@ -520,8 +562,7 @@ impl Login {
         self.busy = Some("Checking your MPIN");
         let pin = self.mpin.take();
         // A rejected MPIN needs the challenge again, so keep a copy for the retry.
-        let keep = ch.clone();
-        self.challenge = Some(keep);
+        self.challenge = Some(ch.clone());
         cx.jobs.spawn(ID, self.tag("mpin"), move |app| mpin_job(app, ch, pin));
     }
 
@@ -544,24 +585,6 @@ impl Login {
         cx.jobs.spawn(ID, self.tag("smpin"), move |app| set_mpin_job(app, ch, pin));
     }
 
-    fn choose(&mut self, i: usize, cx: &mut Cx) {
-        match i {
-            0 => self.start_qr(cx),
-            1 => {
-                self.reset();
-                self.screen = Screen::Cred;
-            }
-            2 => {
-                self.reset();
-                self.screen = Screen::Email;
-            }
-            _ => {
-                cx.info("Run `pf login` in your shell to sign in");
-                cx.quit();
-            }
-        }
-    }
-
     fn field_inputs(&mut self) -> Vec<&mut Input> {
         match self.screen {
             Screen::Cred => vec![&mut self.id, &mut self.password],
@@ -569,7 +592,6 @@ impl Login {
             Screen::Otp => vec![&mut self.otp],
             Screen::Mpin => vec![&mut self.mpin],
             Screen::SetMpin => vec![&mut self.mpin, &mut self.mpin2],
-            _ => vec![],
         }
     }
 
@@ -580,8 +602,14 @@ impl Login {
             Screen::Otp => self.submit_otp(cx),
             Screen::Mpin => self.submit_mpin(cx),
             Screen::SetMpin => self.submit_set_mpin(cx),
-            _ => {}
         }
+    }
+
+    fn signed(&mut self, client_id: String, name: String, cx: &mut Cx) {
+        let who = if name.is_empty() { client_id } else { format!("{name} ({client_id})") };
+        cx.success(format!("Signed in as {who}"));
+        cx.close_modal();
+        cx.reload_session();
     }
 }
 
@@ -591,79 +619,126 @@ impl Modal for Login {
     }
 
     fn on_key(&mut self, key: KeyEvent, cx: &mut Cx) {
-        if self.busy.is_some() && self.screen != Screen::Qr {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Char('r') => {
+                    READ_ONLY.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
+                    return;
+                }
+                KeyCode::Char('n') => {
+                    self.start_qr(cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if self.busy.is_some() {
             if key.code == KeyCode::Esc {
-                self.reset();
+                self.back();
             }
             return;
         }
-        match self.screen {
-            Screen::Menu => match key.code {
-                KeyCode::Up | KeyCode::Char('k') => self.menu = (self.menu + MENU.len() - 1) % MENU.len(),
-                KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => self.menu = (self.menu + 1) % MENU.len(),
-                KeyCode::Char(c @ '1'..='4') => self.choose((c as u8 - b'1') as usize, cx),
-                KeyCode::Enter => self.choose(self.menu, cx),
-                KeyCode::Char('r') | KeyCode::Char('R') => {
-                    READ_ONLY.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
+        let chips = usize::from(self.has_chips());
+        let n = self.field_inputs().len() + chips;
+        let on_chips = chips == 1 && self.focus == 0;
+        match key.code {
+            KeyCode::Esc => self.back(),
+            KeyCode::Tab | KeyCode::Down => self.focus = (self.focus + 1) % n,
+            KeyCode::BackTab | KeyCode::Up => self.focus = (self.focus + n - 1) % n,
+            KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if on_chips => {
+                let other = if self.screen == Screen::Cred { Screen::Email } else { Screen::Cred };
+                self.set_method(other);
+                self.focus = 0;
+            }
+            KeyCode::Enter if on_chips => self.focus = 1,
+            KeyCode::Enter => {
+                if self.focus + 1 < n {
+                    self.focus += 1;
+                } else {
+                    self.submit(cx);
                 }
-                _ => {}
-            },
-            Screen::Qr => match key.code {
-                KeyCode::Esc => self.reset(),
-                KeyCode::Char('r') | KeyCode::Char('R') => self.start_qr(cx),
-                _ => {}
-            },
+            }
+            _ if on_chips => {}
             _ => {
-                let n = self.field_inputs().len();
-                match key.code {
-                    KeyCode::Esc => {
-                        if self.screen == Screen::Otp {
-                            self.reset();
-                            self.screen = Screen::Email;
-                        } else {
-                            self.reset();
-                        }
-                    }
-                    KeyCode::Tab | KeyCode::Down => self.focus = (self.focus + 1) % n.max(1),
-                    KeyCode::BackTab | KeyCode::Up => self.focus = (self.focus + n.max(1) - 1) % n.max(1),
-                    KeyCode::Enter => {
-                        if self.focus + 1 < n {
-                            self.focus += 1;
-                        } else {
-                            self.submit(cx);
-                        }
-                    }
-                    _ => {
-                        let f = self.focus;
-                        if let Some(i) = self.field_inputs().into_iter().nth(f)
-                            && i.handle(key)
-                        {
-                            self.err = None;
-                        }
-                    }
+                let f = self.focus - chips;
+                if let Some(i) = self.field_inputs().into_iter().nth(f)
+                    && i.handle(key)
+                {
+                    self.err = None;
                 }
             }
         }
     }
 
+    fn on_mouse(&mut self, m: MouseEvent, _cx: &mut Cx) {
+        if !matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) || self.busy.is_some() {
+            return;
+        }
+        let at = (m.column, m.row).into();
+        if self.has_chips() {
+            if self.chip_rects[0].contains(at) {
+                self.set_method(Screen::Cred);
+                return;
+            }
+            if self.chip_rects[1].contains(at) {
+                self.set_method(Screen::Email);
+                return;
+            }
+        }
+        let chips = usize::from(self.has_chips());
+        if let Some(i) = self.field_rects.iter().position(|r| r.contains(at)) {
+            self.focus = i + chips;
+        }
+    }
+
     fn on_job(&mut self, done: JobDone, cx: &mut Cx) {
-        let seq: u64 = done.tag.split_once(':').and_then(|(_, n)| n.parse().ok()).unwrap_or(u64::MAX);
-        if seq != self.seq {
-            // Stale (the user went back): close any socket the job still holds.
-            if let Ok(Out::QrOpen { mut ws, .. } | Out::QrPoll { mut ws, .. }) = done.take::<Out>() {
-                ws.close();
+        let (kind, seq) = done.tag.split_once(':').map(|(k, n)| (k.to_string(), n.parse::<u64>().unwrap_or(u64::MAX))).unwrap_or_default();
+        if kind == "qro" || kind == "qrp" {
+            if seq != self.qseq {
+                // Stale (a newer code was asked for): close any socket the job still holds.
+                if let Ok(Out::QrOpen { mut ws, .. } | Out::QrPoll { mut ws, .. }) = done.take::<Out>() {
+                    ws.close();
+                }
+                return;
+            }
+            self.qr_busy = false;
+            match done.take::<Out>() {
+                Err(e) => {
+                    self.qr_err = Some((e.to_string(), Some("Ctrl-N for a new code".into())));
+                }
+                Ok(Out::QrOpen { ws, code }) => {
+                    self.ws = Some(ws);
+                    self.last_qr = Instant::now();
+                    self.code = Some(code);
+                    self.poll_qr(cx);
+                }
+                Ok(Out::QrPoll { mut ws, last_qr, code }) => {
+                    self.last_qr = last_qr;
+                    if let Some(c) = code {
+                        self.code = Some(c);
+                        self.saved_png = None;
+                    }
+                    if self.qr_started.elapsed() > QR_TIMEOUT {
+                        ws.close();
+                        self.qr_err = Some(("The QR code expired".into(), Some("Ctrl-N for a new one".into())));
+                    } else {
+                        self.ws = Some(ws);
+                        self.poll_qr(cx);
+                    }
+                }
+                Ok(Out::Signed { client_id, name }) => self.signed(client_id, name, cx),
+                Ok(_) => {}
             }
             return;
         }
+        if seq != self.seq {
+            return;
+        }
         self.busy = None;
-        let kind = done.tag.split_once(':').map(|(k, _)| k.to_string()).unwrap_or_default();
         let out = match done.take::<Out>() {
             Ok(o) => o,
             Err(e) => {
                 self.fail(&e);
-                if kind == "mpin" && self.screen == Screen::Mpin {
-                    self.focus = 0;
-                }
                 return;
             }
         };
@@ -679,41 +754,66 @@ impl Modal for Login {
                 self.screen = Screen::Otp;
                 self.focus = 0;
             }
-            Out::Signed { client_id, name } => {
-                let who = if name.is_empty() { client_id } else { format!("{name} ({client_id})") };
-                cx.success(format!("Signed in as {who}"));
-                cx.close_modal();
-                cx.reload_session();
-            }
-            Out::QrOpen { ws, code } => {
-                self.ws = Some(ws);
-                self.last_qr = Instant::now();
-                self.code = Some(code);
-                self.poll_qr(cx);
-            }
-            Out::QrPoll { ws, last_qr, code } => {
-                self.last_qr = last_qr;
-                if let Some(c) = code {
-                    self.code = Some(c);
-                    self.saved_png = None;
-                }
-                if self.qr_started.elapsed() > QR_TIMEOUT {
-                    let mut ws = ws;
-                    ws.close();
-                    self.err = Some(("The QR code expired".into(), Some("press r for a new one".into())));
-                } else {
-                    self.ws = Some(ws);
-                    self.poll_qr(cx);
-                }
-            }
+            Out::Signed { client_id, name } => self.signed(client_id, name, cx),
+            Out::QrOpen { mut ws, .. } | Out::QrPoll { mut ws, .. } => ws.close(),
         }
     }
 
     fn render(&mut self, f: &mut Frame, area: Rect, cx: &Cx) {
-        match self.screen {
-            Screen::Qr => self.render_qr(f, area, cx),
-            Screen::Menu => self.render_menu(f, area, cx),
-            _ => self.render_form(f, area, cx),
+        let t = &cx.theme;
+        let grid = match &self.code {
+            Some(Code { grid: Some(g), .. }) => Some(g.clone()),
+            _ => None,
+        };
+        let guess: Grid = vec![vec![false; QR_GUESS]; QR_GUESS];
+        let sizing = grid.as_ref().unwrap_or(&guess);
+        // Side by side when it fits: the largest quiet zone first.
+        let mut side: Option<(usize, u16, u16)> = None;
+        for quiet in [2usize, 1] {
+            let (cols, rows) = qr_size(sizing, quiet);
+            let w = 2 + 1 + cols + 3 + FORM_W + 1;
+            let h = 2 + (rows + 4).max(FORM_H) + 3;
+            if w <= area.width && h <= area.height {
+                side = Some((quiet, w, h));
+                break;
+            }
+        }
+        let (w, h) = match side {
+            Some((_, w, h)) => (w, h),
+            None => ((FORM_W + 4).min(area.width), (FORM_H + 8).min(area.height)),
+        };
+        let r = centered(area, w, h);
+        let title = if self.profile == "default" { "Sign in to Pocketful".to_string() } else { format!("Sign in to Pocketful · profile {}", self.profile) };
+        let inner = modal_frame(f, r, t, &title);
+        let [body, _, foot] = Layout::vertical([Constraint::Min(1), Constraint::Length(1), Constraint::Length(2)]).areas(inner);
+        // Footer: read-only switch and keys.
+        let ro = READ_ONLY.load(std::sync::atomic::Ordering::SeqCst);
+        let foot_lines = vec![
+            Line::from(vec![
+                Span::styled(if ro { "[x] " } else { "[ ] " }, Style::new().fg(t.accent).add_modifier(Modifier::BOLD)),
+                Span::styled("Read-only (Ctrl-R): view only, orders disabled", if ro { Style::new().fg(t.warn) } else { t.muted() }),
+            ]),
+            hint_line(t, &[("Tab", "next"), ("Enter", "continue"), ("Esc", "back"), ("Ctrl-N", "new QR"), ("Ctrl-C", "quit")]),
+        ];
+        f.render_widget(Paragraph::new(foot_lines), foot);
+        match side {
+            Some((quiet, _, _)) => {
+                let (cols, _) = qr_size(sizing, quiet);
+                let [left, _, mid, _, right] =
+                    Layout::horizontal([Constraint::Length(cols), Constraint::Length(1), Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)])
+                        .areas(Rect { x: body.x + 1, width: body.width.saturating_sub(1), ..body });
+                self.render_qr_side(f, left, grid.as_ref(), quiet, cx);
+                let divider: Vec<Line> = (0..mid.height)
+                    .map(|i| if i == mid.height / 2 { Line::from(Span::styled("or", t.faint())) } else { Line::from(Span::styled("│", t.faint())) })
+                    .collect();
+                f.render_widget(Paragraph::new(divider), Rect { x: mid.x.saturating_sub(0), width: 2.min(mid.width + 1), ..mid });
+                self.render_form(f, right, cx);
+            }
+            None => {
+                let [note, _, form] = Layout::vertical([Constraint::Length(3), Constraint::Length(1), Constraint::Min(1)]).areas(body);
+                self.render_qr_note(f, note, grid.as_ref(), cx);
+                self.render_form(f, form, cx);
+            }
         }
     }
 }
@@ -780,204 +880,141 @@ impl Login {
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
     }
 
-    fn render_menu(&mut self, f: &mut Frame, area: Rect, cx: &Cx) {
+    /// QR status lines (spinner, error, or waiting).
+    fn qr_status_lines(&self, cx: &Cx) -> Vec<Line<'static>> {
         let t = &cx.theme;
-        let r = centered(area, area.width.saturating_sub(4).clamp(20, 64), 14);
-        let inner = modal_frame(f, r, t, "Sign in to Pocketful");
-        let mut lines = vec![Line::from(Span::styled(format!("No saved session for profile '{}'.", self.profile), t.muted())), Line::from("")];
-        for (i, m) in MENU.iter().enumerate() {
-            let on = i == self.menu;
-            let style = if on { t.selected() } else { Style::new().fg(t.fg) };
-            let mark = if on { "▌" } else { " " };
-            lines.push(
-                Line::from(vec![
-                    Span::styled(mark, Style::new().fg(t.accent)),
-                    Span::styled(format!(" {} ", i + 1), Style::new().fg(t.accent).add_modifier(Modifier::BOLD)),
-                    Span::styled(m.to_string(), style),
-                ])
-                .style(if on { Style::new().bg(t.selection) } else { Style::new() }),
-            );
-        }
-        lines.push(Line::from(""));
-        let ro = READ_ONLY.load(std::sync::atomic::Ordering::SeqCst);
-        lines.push(Line::from(vec![
-            Span::styled(if ro { "[x] " } else { "[ ] " }, Style::new().fg(t.accent).add_modifier(Modifier::BOLD)),
-            Span::styled("Read-only: view only, orders disabled", if ro { Style::new().fg(t.warn) } else { t.muted() }),
-        ]));
-        lines.push(Line::from(Span::styled("Orders are never sent without your confirmation.", t.faint())));
-        lines.push(Line::from(""));
-        lines.push(hint_line(t, &[("Enter", "choose"), ("1-4", "jump"), ("r", "read-only"), ("Ctrl-C", "quit")]));
-        f.render_widget(Paragraph::new(lines), inner);
-    }
-
-    #[allow(clippy::type_complexity)]
-    fn render_form(&mut self, f: &mut Frame, area: Rect, cx: &Cx) {
-        let t = &cx.theme;
-        let (title, intro, labels, footnote, hints): (&str, String, Vec<&str>, &str, Vec<(&str, &str)>) = match self.screen {
-            Screen::Cred => (
-                "Sign in",
-                "Use the id and password of your Pocketful account.".into(),
-                vec!["Client id or email", "Password"],
-                "Blocked? Quit and run `pf login --unblock`. Forgot it? `pf login --forgot-password`.",
-                vec![("Enter", "next / sign in"), ("Tab", "switch"), ("Esc", "back")],
-            ),
-            Screen::Email => (
-                "Sign in with email",
-                "We will send a one-time code to your registered email.".into(),
-                vec!["Registered email"],
-                "",
-                vec![("Enter", "send code"), ("Esc", "back")],
-            ),
-            Screen::Otp => (
-                "Sign in with email",
-                format!("Code sent to {}.", self.otp_ref.as_ref().map(|x| x.1.as_str()).unwrap_or("your email")),
-                vec!["One-time code"],
-                "",
-                vec![("Enter", "verify"), ("Esc", "back")],
-            ),
-            Screen::Mpin => {
-                let who = self
-                    .challenge
-                    .as_ref()
-                    .map(|c| if c.name.is_empty() { c.login_id.clone() } else { format!("{} ({})", c.name, c.login_id) })
-                    .unwrap_or_default();
-                (
-                    "Enter your MPIN",
-                    format!("Signing in as {who}."),
-                    vec!["MPIN"],
-                    "Forgot your MPIN? Quit and run `pf login --forgot-mpin`.",
-                    vec![("Enter", "sign in"), ("Esc", "start over")],
-                )
-            }
-            _ => (
-                "Set a new MPIN",
-                "This account needs a new 4-digit MPIN before you can sign in.".into(),
-                vec!["New MPIN", "Repeat MPIN"],
-                "",
-                vec![("Enter", "next / save"), ("Tab", "switch"), ("Esc", "start over")],
-            ),
-        };
-        let n = labels.len() as u16;
-        let h = 2 + 2 + n * 3 + 3 + if footnote.is_empty() { 0 } else { 3 } + 1;
-        let r = centered(area, area.width.saturating_sub(4).clamp(20, 68), h);
-        let inner = modal_frame(f, r, t, title);
-        let mut cons = vec![Constraint::Length(2)];
-        cons.extend((0..n).map(|_| Constraint::Length(3)));
-        cons.push(Constraint::Length(3));
-        cons.push(Constraint::Min(0));
-        cons.push(Constraint::Length(1));
-        let rects = Layout::vertical(cons).split(inner);
-        f.render_widget(Paragraph::new(Span::styled(intro, t.muted())).wrap(Wrap { trim: false }), rects[0]);
-        let inputs: Vec<&Input> = match self.screen {
-            Screen::Cred => vec![&self.id, &self.password],
-            Screen::Email => vec![&self.email],
-            Screen::Otp => vec![&self.otp],
-            Screen::Mpin => vec![&self.mpin],
-            _ => vec![&self.mpin, &self.mpin2],
-        };
-        for (i, (label, input)) in labels.iter().zip(inputs).enumerate() {
-            field(f, rects[1 + i], label, input, i == self.focus, cx);
-        }
-        self.status(f, rects[1 + n as usize], cx);
-        let foot = rects[2 + n as usize];
-        if !footnote.is_empty() {
-            f.render_widget(Paragraph::new(Span::styled(footnote, t.faint())).wrap(Wrap { trim: false }), foot);
-        }
-        f.render_widget(Paragraph::new(hint_line(t, &hints)), rects[3 + n as usize]);
-    }
-
-    fn render_qr(&mut self, f: &mut Frame, area: Rect, cx: &Cx) {
-        let t = &cx.theme;
-        let hints: Vec<(&str, &str)> = vec![("r", "new code"), ("Esc", "back")];
-        let side_w: u16 = 30;
-        // Pick the largest layout that fits: quiet zone 2 then 1; text beside the code, then below it.
-        let mut chosen: Option<(usize, bool, u16, u16)> = None;
-        if let Some(Code { grid: Some(g), .. }) = &self.code {
-            'find: for quiet in [2usize, 1] {
-                let (cols, rows) = qr_size(g, quiet);
-                for beside in [true, false] {
-                    let (w, h) = if beside { (cols + 1 + side_w + 4, rows + 4) } else { (cols.max(44) + 4, rows + 7) };
-                    if w <= area.width && h <= area.height {
-                        chosen = Some((quiet, beside, w, h));
-                        break 'find;
-                    }
-                }
-            }
-        }
-        let Some((quiet, beside, w, h)) = chosen else {
-            return self.render_qr_fallback(f, area, cx);
-        };
-        let Some(Code { grid: Some(g), .. }) = &self.code else { return };
-        let r = centered(area, w, h);
-        let inner = modal_frame(f, r, t, "Sign in with QR");
-        let (cols, rows) = qr_size(g, quiet);
-        let [main, hint] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
-        let (qr_r, text_r) = if beside {
-            let [q, _, tx] = Layout::horizontal([Constraint::Length(cols), Constraint::Length(1), Constraint::Min(8)]).areas(main);
-            (Rect { height: rows.min(q.height), ..q }, tx)
-        } else {
-            let [q, tx] = Layout::vertical([Constraint::Length(rows), Constraint::Min(2)]).areas(main);
-            let x = q.x + q.width.saturating_sub(cols) / 2;
-            (Rect { x, width: cols.min(q.width), ..q }, tx)
-        };
-        f.render_widget(Paragraph::new(qr_lines(g, quiet)), qr_r);
-        let mut lines =
-            vec![Line::from(Span::styled("Scan with the Pocketful app", t.bold())), Line::from(Span::styled("Profile > Scan QR", t.muted())), Line::from("")];
-        if let Some((e, h)) = &self.err {
-            lines.push(Line::from(Span::styled(e.clone(), Style::new().fg(t.down))));
+        if let Some((e, h)) = &self.qr_err {
+            let mut v = vec![Line::from(Span::styled(e.clone(), Style::new().fg(t.down)))];
             if let Some(h) = h {
-                lines.push(Line::from(Span::styled(h.clone(), t.muted())));
+                v.push(Line::from(Span::styled(h.clone(), t.muted())));
             }
-        } else {
-            lines.push(Line::from(Span::styled(format!("{} Waiting for approval...", spinner(cx.frame)), t.muted())));
-            lines.push(Line::from(Span::styled("The code refreshes by itself.", t.faint())));
+            return v;
         }
-        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), text_r);
-        f.render_widget(Paragraph::new(hint_line(t, &hints)), hint);
+        if self.code.is_none() {
+            return vec![Line::from(Span::styled(format!("{} Getting a QR code...", spinner(cx.frame)), t.muted()))];
+        }
+        vec![
+            Line::from(Span::styled(format!("{} Waiting for you to scan...", spinner(cx.frame)), t.muted())),
+            Line::from(Span::styled("The code refreshes by itself.", t.faint())),
+        ]
     }
 
-    /// No code yet, a decode failure, or a terminal too small for the code.
-    fn render_qr_fallback(&mut self, f: &mut Frame, area: Rect, cx: &Cx) {
+    fn render_qr_side(&mut self, f: &mut Frame, area: Rect, grid: Option<&Grid>, quiet: usize, cx: &Cx) {
         let t = &cx.theme;
-        let r = centered(area, area.width.saturating_sub(4).clamp(20, 64), 11);
-        let inner = modal_frame(f, r, t, "Sign in with QR");
-        let mut lines: Vec<Line> = vec![];
-        if let Some((e, h)) = &self.err {
-            lines.push(Line::from(Span::styled(e.clone(), Style::new().fg(t.down))));
-            if let Some(h) = h {
-                lines.push(Line::from(Span::styled(h.clone(), t.muted())));
-            }
-        } else if self.code.is_none() {
-            lines.push(Line::from(Span::styled(format!("{} {}...", spinner(cx.frame), self.busy.unwrap_or("Contacting the sign-in service")), t.muted())));
-        } else {
-            match &self.code {
-                Some(Code { grid: Some(g), .. }) => {
-                    let (c, rw) = qr_size(g, 1);
-                    lines.push(Line::from(Span::styled(
-                        format!("This window is too small for the QR code (needs {} x {}).", c + 4, rw + 4),
-                        Style::new().fg(t.warn),
-                    )));
-                    lines.push(Line::from("Make the terminal bigger or zoom out, then it appears here."));
-                }
-                _ => lines.push(Line::from(Span::styled("The code could not be drawn here.", Style::new().fg(t.warn)))),
-            }
-            if let Some(Code { png, .. }) = &self.code {
-                if self.saved_png.is_none() {
+        let rows = grid.map(|g| qr_size(g, quiet).1).unwrap_or(0);
+        let [title, qr, status] = Layout::vertical([Constraint::Length(2), Constraint::Length(rows.max(1)), Constraint::Min(1)]).areas(area);
+        f.render_widget(
+            Paragraph::new(vec![
+                Line::from(Span::styled("Scan with the Pocketful app", t.bold())),
+                Line::from(Span::styled("Fastest: no password needed", t.muted())),
+            ]),
+            title,
+        );
+        match grid {
+            Some(g) if self.qr_err.is_none() => f.render_widget(Paragraph::new(qr_lines(g, quiet)), qr),
+            _ => {}
+        }
+        let st = if grid.is_some() && self.qr_err.is_none() { status } else { qr.union(status) };
+        f.render_widget(Paragraph::new(self.qr_status_lines(cx)).wrap(Wrap { trim: false }), st);
+    }
+
+    /// One-column layout: the window is too small for the code, so say how to get it.
+    fn render_qr_note(&mut self, f: &mut Frame, area: Rect, grid: Option<&Grid>, cx: &Cx) {
+        let t = &cx.theme;
+        let mut lines = vec![];
+        match (grid, &self.qr_err) {
+            (Some(g), None) => {
+                let (c, r) = qr_size(g, 1);
+                lines.push(Line::from(Span::styled(
+                    format!("Enlarge the window to {} x {} to scan a QR code here.", c + FORM_W + 10, (r + 9).max(FORM_H + 5)),
+                    Style::new().fg(t.warn),
+                )));
+                if let Some(Code { png, .. }) = &self.code
+                    && self.saved_png.is_none()
+                {
                     let path = std::env::temp_dir().join("pocketful-login-qr.png");
                     if std::fs::write(&path, png).is_ok() {
                         self.saved_png = Some(path);
                     }
                 }
                 if let Some(p) = &self.saved_png {
-                    lines.push(Line::from(""));
-                    lines.push(Line::from(Span::styled("Or open the saved image and scan it:", t.muted())));
-                    lines.push(Line::from(Span::styled(p.display().to_string(), t.accent())));
+                    lines.push(Line::from(vec![Span::styled("Or scan the image: ", t.muted()), Span::styled(p.display().to_string(), t.accent())]));
                 }
             }
+            _ => lines.extend(self.qr_status_lines(cx)),
         }
-        let [body, hint] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
-        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
-        f.render_widget(Paragraph::new(hint_line(t, &[("r", "new code"), ("Esc", "back")])), hint);
+        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn render_form(&mut self, f: &mut Frame, area: Rect, cx: &Cx) {
+        let t = &cx.theme;
+        let (intro, labels, footnote): (String, Vec<&str>, &str) = match self.screen {
+            Screen::Cred => (
+                "Use the id and password of your Pocketful account.".into(),
+                vec!["Client id or email", "Password"],
+                "Blocked? `pf login --unblock`. Forgot it? `pf login --forgot-password`.",
+            ),
+            Screen::Email => ("We will send a one-time code to your registered email.".into(), vec!["Registered email"], ""),
+            Screen::Otp => (format!("Code sent to {}.", self.otp_ref.as_ref().map(|x| x.1.as_str()).unwrap_or("your email")), vec!["One-time code"], ""),
+            Screen::Mpin => {
+                let who = self
+                    .challenge
+                    .as_ref()
+                    .map(|c| if c.name.is_empty() { c.login_id.clone() } else { format!("{} ({})", c.name, c.login_id) })
+                    .unwrap_or_default();
+                (format!("Signing in as {who}. Enter your MPIN."), vec!["MPIN"], "Forgot your MPIN? `pf login --forgot-mpin`.")
+            }
+            Screen::SetMpin => ("This account needs a new 4-digit MPIN before you can sign in.".into(), vec!["New MPIN", "Repeat MPIN"], ""),
+        };
+        let chips = self.has_chips();
+        let mut cons = vec![Constraint::Length(if chips { 2 } else { 0 }), Constraint::Length(3)];
+        cons.extend(labels.iter().map(|_| Constraint::Length(3)));
+        cons.push(Constraint::Length(3));
+        cons.push(Constraint::Min(0));
+        let rects = Layout::vertical(cons).split(area);
+        // Method switch.
+        self.chip_rects = [Rect::ZERO; 2];
+        if chips {
+            let row = rects[0];
+            let on_row = self.focus == 0;
+            let mut x = row.x;
+            let mut spans = vec![];
+            for (i, (label, s)) in [(" Password ", Screen::Cred), (" Email code ", Screen::Email)].into_iter().enumerate() {
+                let on = self.screen == s;
+                let style = if on { Style::new().fg(t.on_accent).bg(t.accent).add_modifier(Modifier::BOLD) } else { t.muted() };
+                let w = label.chars().count() as u16;
+                self.chip_rects[i] = Rect { x, y: row.y, width: w.min(row.right().saturating_sub(x)), height: 1.min(row.height) };
+                spans.push(Span::styled(label, style));
+                spans.push(Span::raw("  "));
+                x = x.saturating_add(w + 2);
+            }
+            if on_row {
+                spans.push(Span::styled("← → to switch", t.faint()));
+            }
+            f.render_widget(Paragraph::new(Line::from(spans)), row);
+        }
+        f.render_widget(Paragraph::new(Span::styled(intro, t.muted())).wrap(Wrap { trim: false }), rects[1]);
+        let off = usize::from(chips);
+        let inputs: Vec<&Input> = match self.screen {
+            Screen::Cred => vec![&self.id, &self.password],
+            Screen::Email => vec![&self.email],
+            Screen::Otp => vec![&self.otp],
+            Screen::Mpin => vec![&self.mpin],
+            Screen::SetMpin => vec![&self.mpin, &self.mpin2],
+        };
+        let mut field_rects = vec![];
+        for (i, (label, input)) in labels.iter().zip(inputs).enumerate() {
+            let r = rects[2 + i];
+            field(f, r, label, input, i + off == self.focus, cx);
+            field_rects.push(r);
+        }
+        self.field_rects = field_rects;
+        let n = labels.len();
+        self.status(f, rects[2 + n], cx);
+        if !footnote.is_empty() {
+            f.render_widget(Paragraph::new(Span::styled(footnote, t.faint())).wrap(Wrap { trim: false }), rects[3 + n]);
+        }
     }
 }
 
@@ -1107,14 +1144,14 @@ mod tests {
     }
 
     #[test]
-    fn menu_flow_and_secret_handling() {
+    fn form_flow_and_secret_handling() {
         let mut cx = test_cx();
         let mut m = Login::new(&cx);
-        m.on_key(key(KeyCode::Char('2')), &mut cx);
-        assert_eq!(m.screen, Screen::Cred);
+        // Opens on the password form, on the id field, with the QR code already requested.
+        assert_eq!((m.screen, m.focus, m.qseq, m.qr_busy), (Screen::Cred, 1, 1, true));
         type_str(&mut m, &mut cx, "ab123");
         m.on_key(key(KeyCode::Enter), &mut cx);
-        assert_eq!(m.focus, 1);
+        assert_eq!(m.focus, 2);
         type_str(&mut m, &mut cx, "hunter2");
         // Empty id guard.
         m.id.clear();
@@ -1124,13 +1161,38 @@ mod tests {
         m.on_key(key(KeyCode::Enter), &mut cx);
         assert!(m.busy.is_some());
         assert!(m.password.is_empty(), "password was moved into the job");
-        // Keys are ignored while busy except Esc.
+        // Keys are ignored while busy except Esc, which cancels the form but leaves the QR code running.
         m.on_key(key(KeyCode::Esc), &mut cx);
-        assert_eq!(m.screen, Screen::Menu);
-        assert!(m.busy.is_none() && m.id.is_empty());
-        // Quit entry.
-        m.on_key(key(KeyCode::Char('4')), &mut cx);
-        assert!(cx.req_quit);
+        assert_eq!(m.screen, Screen::Cred);
+        assert!(m.busy.is_none() && m.id.is_empty() && m.qr_busy);
+        // Method switch: Shift-Tab to the chips, then an arrow.
+        m.on_key(key(KeyCode::BackTab), &mut cx);
+        assert_eq!(m.focus, 0);
+        m.on_key(key(KeyCode::Right), &mut cx);
+        assert_eq!(m.screen, Screen::Email);
+        m.on_key(key(KeyCode::Enter), &mut cx);
+        assert_eq!(m.focus, 1);
+        // Ctrl-R toggles read-only; Ctrl-N asks for a new QR code.
+        let ro = READ_ONLY.load(std::sync::atomic::Ordering::SeqCst);
+        m.on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL), &mut cx);
+        assert_ne!(ro, READ_ONLY.load(std::sync::atomic::Ordering::SeqCst));
+        READ_ONLY.store(ro, std::sync::atomic::Ordering::SeqCst);
+        m.on_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL), &mut cx);
+        assert_eq!(m.qseq, 2);
+        // A stale QR result is ignored; an error on the QR side leaves the form alone.
+        m.on_job(JobDone { owner: ID, tag: "qro:1".into(), result: Err(Error::other("X", "old")) }, &mut cx);
+        assert!(m.qr_err.is_none());
+        m.on_job(JobDone { owner: ID, tag: "qro:2".into(), result: Err(Error::other("Timeout", "No code")) }, &mut cx);
+        assert!(m.qr_err.is_some() && m.err.is_none() && m.screen == Screen::Email);
+    }
+
+    #[test]
+    fn qr_approval_signs_in_from_the_form() {
+        let mut cx = test_cx();
+        let mut m = Login::new(&cx);
+        m.screen = Screen::Mpin;
+        m.on_job(done("qrp:1", Out::Signed { client_id: "AB123".into(), name: String::new() }), &mut cx);
+        assert!(cx.req_close_modal && cx.req_session);
     }
 
     #[test]
@@ -1180,6 +1242,7 @@ mod tests {
         let mut cx = test_cx();
         let mut m = Login::new(&cx);
         m.screen = Screen::SetMpin;
+        m.focus = 0;
         m.challenge = Some(Challenge {
             login_id: "A".into(),
             name: String::new(),
@@ -1206,13 +1269,13 @@ mod tests {
         for (w, h) in [(120u16, 32u16), (80, 24)] {
             let mut cx = test_cx();
             cx.frame = 2;
-            // Menu.
+            // First screen, QR code still loading.
             let mut m = Login::new(&cx);
             let s = snapshot(w, h, |f| m.render(f, f.area(), &cx));
             if show {
-                println!("--- login menu {w}x{h}\n{s}");
+                println!("--- login start {w}x{h}\n{s}");
             }
-            assert!(s.contains("Scan a QR code") && s.contains("`pf login`"));
+            assert!(s.contains("Password") && s.contains("Email code") && s.contains("Getting a QR code"));
             // Password form with a typed secret: never shown.
             let mut m = Login::new(&cx);
             m.screen = Screen::Cred;
@@ -1240,29 +1303,28 @@ mod tests {
                 println!("--- login mpin {w}x{h}\n{s}");
             }
             assert!(s.contains("Asha Rao") && s.contains("••"));
-            // QR with a 29-module code.
-            let mut m = Login::new(&cx);
-            m.screen = Screen::Qr;
-            m.code = Some(Code { grid: Some(fake_grid(29)), png: vec![] });
-            let s = qr_snapshot(w, h, |f| m.render(f, f.area(), &cx));
-            if show {
-                println!("--- login qr {w}x{h}\n{s}");
-            }
-            assert!(s.contains("Scan with the Pocketful app") && s.contains('█'));
         }
+        // QR code beside the form when it fits (29 modules at 120x32).
+        let cx = test_cx();
+        let mut m = Login::new(&cx);
+        m.code = Some(Code { grid: Some(fake_grid(29)), png: vec![] });
+        let s = qr_snapshot(120, 32, |f| m.render(f, f.area(), &cx));
+        if std::env::var_os("PF_SNAPSHOT").is_some() {
+            println!("--- login qr 120x32\n{s}");
+        }
+        assert!(s.contains("Scan with the Pocketful app") && s.contains('█') && s.contains("Client id or email"));
         // Too small for the code: falls back to a message.
         let cx = test_cx();
         let mut m = Login::new(&cx);
-        m.screen = Screen::Qr;
         m.code = Some(Code { grid: Some(fake_grid(45)), png: vec![] });
         let s = snapshot(80, 24, |f| m.render(f, f.area(), &cx));
         if std::env::var_os("PF_SNAPSHOT").is_some() {
             println!("--- login qr too small\n{s}");
         }
-        assert!(s.contains("too small"));
+        assert!(s.contains("Enlarge the window") && s.contains("Client id or email"));
         let _ = std::fs::remove_file(std::env::temp_dir().join("pocketful-login-qr.png"));
         // Tiny and huge never panic, on every screen.
-        for screen in [Screen::Menu, Screen::Qr, Screen::Cred, Screen::Email, Screen::Otp, Screen::Mpin, Screen::SetMpin] {
+        for screen in [Screen::Cred, Screen::Email, Screen::Otp, Screen::Mpin, Screen::SetMpin] {
             for (w, h) in [(10u16, 4u16), (250, 70), (1, 1), (80, 10)] {
                 let cx = test_cx();
                 let mut m = Login::new(&cx);

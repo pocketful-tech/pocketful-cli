@@ -59,12 +59,13 @@ curl -fsSL https://raw.githubusercontent.com/pocketful-tech/pocketful-cli/produc
 irm https://raw.githubusercontent.com/pocketful-tech/pocketful-cli/production/scripts/install.ps1 | iex
 ```
 
-The installers download the latest release, check its SHA-256 hash against `SHA256SUMS`, and stop if the hash does not match.
+The installers download the latest release, check its SHA-256 hash against `SHA256SUMS`, and stop if the hash does not match. Then they offer to sign you in: the terminal opens with a QR code to scan with the Pocketful app on one side, and password or email code plus MPIN on the other.
 
 | Option | Meaning |
 | --- | --- |
 | `PF_VERSION` | Version to install, without the `pf-v` prefix. Default: latest |
 | `PF_INSTALL_DIR` | Install folder. Default `~/.local/bin`, or `%LOCALAPPDATA%\pf\bin` on Windows |
+| `PF_NO_LAUNCH` | Set it to skip the "sign in now?" question at the end |
 
 You can also download an archive from [Releases](https://github.com/pocketful-tech/pocketful-cli/releases) and put `pf` on your `PATH`. See [Getting started](docs/getting-started.md#manual-download).
 
