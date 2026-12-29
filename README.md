@@ -22,14 +22,14 @@ pf buy RELIANCE 10 --dry-run   # see the exact request, send nothing
 
 ## Screenshots
 
-![The terminal: Market, Chart, Option chain and Portfolio](docs/assets/screens-1.png)
+![Market and Chart workspaces](docs/assets/screens-1.png)
 
 <details>
-<summary>More: orders, order ticket, search, help and themes</summary>
+<summary>More: option chain, search, help and themes</summary>
 
-| Orders, order ticket and search | Help and theme picker |
+| Option chain and search | Help and theme picker |
 | --- | --- |
-| ![Orders, order ticket and search](docs/assets/screens-2.png) | ![Help and theme picker](docs/assets/screens-3.png) |
+| ![Option chain and search](docs/assets/screens-2.png) | ![Help and theme picker](docs/assets/screens-3.png) |
 
 </details>
 

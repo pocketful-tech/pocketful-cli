@@ -25,9 +25,9 @@ pf summary      # or stay on the command line
 
 The terminal has seven workspaces: Overview, Market, Chart, Option chain, Portfolio, Orders and IPO. Each is a board of resizable panes.
 
-![Market, Chart, Option chain and Portfolio screens](assets/screens-1.png)
+![Market and Chart workspaces](assets/screens-1.png)
 
-![Orders, Order ticket and Search screens](assets/screens-2.png)
+![Option chain and search](assets/screens-2.png)
 
 ![Help and Theme picker](assets/screens-3.png)
 

@@ -1232,6 +1232,91 @@ mod tests {
         shot(&mut shell, "9-themes");
     }
 
+    /// Screenshots for the README: live market data, but no personal data. The account shown is a demo one, funds are
+    /// hidden, and only market screens are captured (no Overview, Portfolio, Orders, IPO applications or order ticket).
+    /// Run with PF_DEMO_SHOTS=<dir> against a signed-in scratch POCKETFUL_CONFIG_DIR.
+    #[test]
+    #[ignore]
+    fn demo_shots() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let Some(dir) = std::env::var_os("PF_DEMO_SHOTS") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::http::tls_provider_init();
+        let g = GlobalArgs { json: false, profile: None, yes: false, dry_run: false, debug: false, quiet: true, no_color: false, timeout: 20 };
+        let (bus_tx, bus_rx) = mpsc::channel::<Bus>();
+        let mut cx = widgets::test_cx();
+        cx.theme = Theme::default();
+        cx.jobs = Jobs::start(&g, 4, bus_tx.clone());
+        let mut shell = Shell::new(make_views(), cx, bus_tx, bus_rx);
+        shell.body = Rect::new(0, 1, 160, 43);
+        let demo = |shell: &mut Shell| {
+            shell.cx.account = Some(Account { client_id: "AB1234".into(), name: "DEMO USER".into(), profile: "default".into(), read_only: true });
+            shell.funds = None;
+            shell.funds_at = Some(Instant::now());
+            shell.funds_dirty = false;
+        };
+        let pump = |shell: &mut Shell, secs: u64| {
+            let end = Instant::now() + Duration::from_secs(secs);
+            while Instant::now() < end {
+                while let Ok(m) = shell.bus_rx.try_recv() {
+                    shell.on_bus(m);
+                }
+                if shell.last_second.elapsed() >= Duration::from_secs(1) {
+                    shell.last_second = Instant::now();
+                    for v in shell.views.iter_mut() {
+                        v.on_second(&mut shell.cx);
+                    }
+                    shell.apply();
+                }
+                shell.cx.frame += 1;
+                let _ = widgets::snapshot(160, 45, |f| shell.draw(f));
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        };
+        let shot = |shell: &mut Shell, name: &str| {
+            demo(shell);
+            let (bg, fg) = (shell.cx.theme.bg, shell.cx.theme.fg);
+            let html = widgets::snapshot_html(160, 45, bg, fg, |f| shell.draw(f));
+            let txt = widgets::snapshot(160, 45, |f| shell.draw(f));
+            assert!(!txt.contains(&std::env::var("POCKETFUL_ID").unwrap_or_else(|_| "\u{0}".into())), "client id leaked in {name}");
+            std::fs::write(dir.join(format!("{name}.html")), html).unwrap();
+            std::fs::write(dir.join(format!("{name}.txt")), txt).unwrap();
+        };
+        let key = |shell: &mut Shell, c: KeyCode, m: KeyModifiers| {
+            shell.on_key(KeyEvent::new(c, m));
+            shell.apply();
+        };
+        shell.check_session();
+        pump(&mut shell, 5);
+        assert!(shell.cx.account.is_some(), "not signed in");
+        demo(&mut shell);
+        shell.switch(Ws::Market);
+        pump(&mut shell, 10);
+        shot(&mut shell, "1-market");
+        for (ws, name, secs) in [(Ws::Chart, "2-chart", 8), (Ws::Chain, "3-chain", 12)] {
+            shell.switch(ws);
+            pump(&mut shell, secs);
+            shot(&mut shell, name);
+        }
+        shell.switch(Ws::Market);
+        key(&mut shell, KeyCode::Char('k'), KeyModifiers::CONTROL);
+        for c in "bank".chars() {
+            key(&mut shell, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+        pump(&mut shell, 4);
+        shot(&mut shell, "4-search");
+        key(&mut shell, KeyCode::Esc, KeyModifiers::NONE);
+        key(&mut shell, KeyCode::Char('?'), KeyModifiers::NONE);
+        pump(&mut shell, 1);
+        shot(&mut shell, "5-help");
+        key(&mut shell, KeyCode::Esc, KeyModifiers::NONE);
+        key(&mut shell, KeyCode::Char('t'), KeyModifiers::NONE);
+        key(&mut shell, KeyCode::Down, KeyModifiers::NONE);
+        pump(&mut shell, 1);
+        shot(&mut shell, "6-themes");
+    }
+
     /// Live sign-in through the terminal's own screen (password + MPIN). Credentials come from
     /// POCKETFUL_ID / POCKETFUL_PASSWORD / POCKETFUL_MPIN and are never printed. Use a scratch POCKETFUL_CONFIG_DIR.
     #[test]

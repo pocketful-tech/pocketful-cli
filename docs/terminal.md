@@ -2,7 +2,7 @@
 
 `pf` (with no arguments, on a terminal) or `pf tui` opens a full-screen trading terminal: an overview, watchlists, charts, option chains, portfolio, orders and IPOs in one window, with live prices. It is part of the same binary; there is nothing else to install.
 
-![Market, Chart, Option chain and Portfolio](assets/screens-1.png)
+![Market and Chart workspaces](assets/screens-1.png)
 
 The screenshots on this page are from an older version, before the workspaces became boards of panes.
 
@@ -171,6 +171,8 @@ The charts embedded in Market and Option chain are smaller: they take the interv
 
 ## Option chain (4)
 
+![Option chain and search](assets/screens-2.png)
+
 Mirrored calls and puts around the strike column, with open-interest bars, the spot price as a divider line, and a header with the spot, the day's change, days to expiry, PCR, max pain, ATM strike and lot size. Expiries are tabs across the top. It opens with NIFTY.
 
 From about 120 columns two charts show at the right: the **underlying** on top and the **selected leg** (the call or put under the cursor) below. They follow the cursor. `C` turns the charts on or off (on a window of 70 columns or more you can force them on).
@@ -223,8 +225,6 @@ A short CNC position cannot be squared off or converted here. On a read-only pro
 ## Orders (6)
 
 Three panes: **Orders** (left), **GTT** (top right) and **Price alerts** (bottom right). The Orders pane has the tabs **Open**, **Executed**, **All** and **Trades**, and a detail strip for the selected row, including its status timeline and rejection reason. Data reloads every 15 seconds while on screen; live order and trade pushes update rows at once and raise a toast (for example when an order fills or is rejected).
-
-![Orders, Order ticket and Search](assets/screens-2.png)
 
 Orders pane:
 
