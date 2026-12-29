@@ -3,7 +3,7 @@
 #   PF_REPO         GitHub repo (default pocketful-tech/pocketful-cli)
 #   PF_VERSION      version without the pf-v prefix (default: latest pf-v* release)
 #   PF_INSTALL_DIR  install directory (default ~/.local/bin)
-#   GITHUB_TOKEN    token for private repos (needs read access to releases)
+#   GITHUB_TOKEN    optional; raises the GitHub API rate limit
 set -eu
 
 PF_REPO="${PF_REPO:-pocketful-tech/pocketful-cli}"
@@ -63,7 +63,7 @@ if [ -z "$PF_VERSION" ]; then
   say "Looking up the latest pf release in $PF_REPO ..."
   PF_VERSION=$(fetch "$API/releases?per_page=50" \
     | sed -n 's/.*"tag_name": *"pf-v\([^"]*\)".*/\1/p' | head -n1) || true
-  [ -n "$PF_VERSION" ] || die "no pf-v* release found in $PF_REPO (private repo? set GITHUB_TOKEN)"
+  [ -n "$PF_VERSION" ] || die "no pf-v* release found in $PF_REPO (rate limited? set GITHUB_TOKEN)"
 fi
 PF_VERSION="${PF_VERSION#pf-v}"; PF_VERSION="${PF_VERSION#v}"
 tag="pf-v$PF_VERSION"

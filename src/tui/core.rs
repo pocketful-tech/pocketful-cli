@@ -280,7 +280,32 @@ pub fn merge_tick(into: &mut Tick, t: &Tick) {
     macro_rules! m {
         ($($f:ident),*) => { $( if t.$f.is_some() { into.$f = t.$f; } )* };
     }
-    m!(ltp, change, prev_close, open, high, low, volume, last_qty, avg_price, bid, ask, total_buy_qty, total_sell_qty, oi, oi_change, high52, low52, lower_circuit, upper_circuit, delta, gamma, theta, vega, iv);
+    m!(
+        ltp,
+        change,
+        prev_close,
+        open,
+        high,
+        low,
+        volume,
+        last_qty,
+        avg_price,
+        bid,
+        ask,
+        total_buy_qty,
+        total_sell_qty,
+        oi,
+        oi_change,
+        high52,
+        low52,
+        lower_circuit,
+        upper_circuit,
+        delta,
+        gamma,
+        theta,
+        vega,
+        iv
+    );
     if !t.bids.is_empty() {
         into.bids = t.bids.clone();
     }
@@ -326,6 +351,8 @@ pub struct Cx {
     pub feed_state: FeedState,
     /// Latest merged tick per (exchange, token).
     pub ticks: HashMap<(u8, u32), Tick>,
+    /// When the last tick arrived (or the feed went live). Drives the header's "idle" hint.
+    pub last_tick: Option<std::time::Instant>,
     /// Signed-in account (None until the session check finishes, or when signed out).
     pub account: Option<Account>,
     /// Profile is read-only: every write UI must refuse up front and say so.

@@ -633,7 +633,13 @@ impl Ticket {
         let tick = self.f.inst.tick_size;
         let tk = cx.tick_of(&self.f.inst);
         let h = inner.height as usize;
-        let levels = if h >= 16 { 3 } else if h >= 13 { 2 } else { 1 };
+        let levels = if h >= 16 {
+            3
+        } else if h >= 13 {
+            2
+        } else {
+            1
+        };
         let mut l: Vec<Line> = vec![];
         let head = |txt: &str, extra: Option<Span<'static>>| {
             let mut v = vec![Span::styled(txt.to_string(), Style::new().fg(t.muted).add_modifier(Modifier::BOLD))];

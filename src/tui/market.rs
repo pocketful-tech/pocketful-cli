@@ -298,7 +298,8 @@ impl MarketView {
             let name = if w.name.is_empty() { "Watchlist".to_string() } else { w.name };
             self.tabs.push(Tab { name, kind: Kind::Server, items, sel, off: 0 });
         }
-        self.active = if active_kind == Kind::Server { self.tabs.iter().position(|t| t.name == active_name).unwrap_or(0) } else { self.active.min(self.tabs.len() - 1) };
+        self.active =
+            if active_kind == Kind::Server { self.tabs.iter().position(|t| t.name == active_name).unwrap_or(0) } else { self.active.min(self.tabs.len() - 1) };
         self.rebuild_keys();
     }
 
@@ -325,7 +326,11 @@ impl MarketView {
 
     fn remove_selected(&mut self, cx: &mut Cx) {
         if self.cur().kind != Kind::Local {
-            cx.info(if self.cur().kind == Kind::Indices { "The Indices list is built in" } else { "Server watchlists are read-only here: use `pf watchlist remove`" });
+            cx.info(if self.cur().kind == Kind::Indices {
+                "The Indices list is built in"
+            } else {
+                "Server watchlists are read-only here: use `pf watchlist remove`"
+            });
             return;
         }
         let t = self.cur_mut();
@@ -349,9 +354,10 @@ impl MarketView {
             }
             KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
                 if let Some(s) = self.input.as_mut()
-                    && s.chars().count() < 40 {
-                        s.push(c);
-                    }
+                    && s.chars().count() < 40
+                {
+                    s.push(c);
+                }
             }
             _ => {}
         }
@@ -598,7 +604,13 @@ impl View for MarketView {
         status::render(f, strip, t, self.status.as_deref(), self.status_failed);
 
         let (left, right) = if body.width >= 70 {
-            let lw = if body.width >= 140 { (body.width as u32 * 58 / 100) as u16 } else if body.width >= 100 { (body.width as u32 * 55 / 100) as u16 } else { 44 };
+            let lw = if body.width >= 140 {
+                (body.width as u32 * 58 / 100) as u16
+            } else if body.width >= 100 {
+                (body.width as u32 * 55 / 100) as u16
+            } else {
+                44
+            };
             let [l, r] = Layout::horizontal([Constraint::Length(lw), Constraint::Min(20)]).areas(body);
             (l, Some(r))
         } else {
@@ -610,7 +622,13 @@ impl View for MarketView {
             Some(r) => {
                 let ideal: u16 = if r.height >= 28 { 11 } else { 9 };
                 let dh = ideal.min(r.height.saturating_sub(8));
-                let dh = if dh < 6 { 0 } else if inst.as_ref().map(|i| i.is_index).unwrap_or(false) { 3 } else { dh };
+                let dh = if dh < 6 {
+                    0
+                } else if inst.as_ref().map(|i| i.is_index).unwrap_or(false) {
+                    3
+                } else {
+                    dh
+                };
                 let [q, d] = Layout::vertical([Constraint::Min(1), Constraint::Length(dh)]).areas(r);
                 self.quote_rect = q;
                 self.depth_rect = d;
@@ -683,9 +701,10 @@ impl MarketView {
         if self.wl_loading {
             note = format!("{} loading watchlists", widgets::spinner(cx.frame));
         } else if self.cur().kind == Kind::Server
-            && let Some(at) = self.wl_at {
-                note = format!("{n} symbols · updated {}s ago", at.elapsed().as_secs());
-            }
+            && let Some(at) = self.wl_at
+        {
+            note = format!("{n} symbols · updated {}s ago", at.elapsed().as_secs());
+        }
         if self.resolving {
             note = format!("{} resolving symbol", widgets::spinner(cx.frame));
         }
@@ -717,7 +736,11 @@ impl MarketView {
             }
             let label = format!(" {} ", self.tabs[i].name);
             let style = if i == self.active {
-                if focused { Style::new().fg(t.on_accent).bg(t.accent).add_modifier(Modifier::BOLD) } else { Style::new().fg(t.fg).bg(t.surface2).add_modifier(Modifier::BOLD) }
+                if focused {
+                    Style::new().fg(t.on_accent).bg(t.accent).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::new().fg(t.fg).bg(t.surface2).add_modifier(Modifier::BOLD)
+                }
             } else {
                 t.muted()
             };
@@ -785,7 +808,8 @@ impl MarketView {
             widgets::empty(f, rows_area, t, msg);
         } else {
             let now = Instant::now();
-            let lines: Vec<Line> = tab.items.iter().enumerate().skip(tab.off).take(h).map(|(i, inst)| self.row_line(cx, inst, &cols, i == tab.sel, now)).collect();
+            let lines: Vec<Line> =
+                tab.items.iter().enumerate().skip(tab.off).take(h).map(|(i, inst)| self.row_line(cx, inst, &cols, i == tab.sel, now)).collect();
             f.render_widget(Paragraph::new(lines), rows_area);
         }
         if let Some(text) = &self.input {
@@ -818,9 +842,10 @@ impl MarketView {
         let mut ltp_style = t.bold();
         if let (Some(_), Some(fl)) = (ltp, self.flash.get(&key_of(inst)))
             && let Some(at) = fl.at
-                && now.duration_since(at) < FLASH {
-                    ltp_style = ltp_style.bg(if fl.up { t.flash_up } else { t.flash_down });
-                }
+            && now.duration_since(at) < FLASH
+        {
+            ltp_style = ltp_style.bg(if fl.up { t.flash_up } else { t.flash_down });
+        }
         match ltp {
             Some(l) => spans.push(Span::styled(rpad(&price(l, inst.tick_size), W_LTP), ltp_style)),
             None => spans.push(Span::styled(dash(W_LTP), t.faint())),

@@ -3,8 +3,8 @@
 use super::quote::{lpad, rpad};
 use crate::feed::Level;
 use crate::instruments::Instrument;
-use crate::tui::core::Cx;
 use crate::out::money;
+use crate::tui::core::Cx;
 use crate::tui::widgets::{self, compact, price};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -95,7 +95,11 @@ pub fn render(f: &mut Frame, area: Rect, cx: &Cx, inst: Option<&Instrument>, foc
     let lt = format!("Total {}", compact(tb));
     let rt = format!("{} Total", compact(ts));
     let gap = w.saturating_sub(lt.chars().count() + rt.chars().count());
-    lines.push(Line::from(vec![Span::styled(lt, buy.add_modifier(ratatui::style::Modifier::BOLD)), Span::raw(" ".repeat(gap)), Span::styled(rt, sell.add_modifier(ratatui::style::Modifier::BOLD))]));
+    lines.push(Line::from(vec![
+        Span::styled(lt, buy.add_modifier(ratatui::style::Modifier::BOLD)),
+        Span::raw(" ".repeat(gap)),
+        Span::styled(rt, sell.add_modifier(ratatui::style::Modifier::BOLD)),
+    ]));
     if let (Some(bb), Some(ba)) = (bids.first(), asks.first()) {
         let sp = ba.price - bb.price;
         lines.push(Line::from(Span::styled(format!("Spread {}", price(sp.max(0.0), tick_sz)), t.muted())).centered());

@@ -402,11 +402,7 @@ impl Form {
                 let wq = wire::to_wire_qty(units, self.lot(), self.ex());
                 let sl = wire::freeze_slices(wq, self.inst.freeze_qty);
                 if sl > 1 {
-                    warns.push(FieldMsg {
-                        field: Field::Qty,
-                        msg: format!("Over freeze limit: sent as {sl} orders"),
-                        quiet: false,
-                    });
+                    warns.push(FieldMsg { field: Field::Qty, msg: format!("Over freeze limit: sent as {sl} orders"), quiet: false });
                 }
             }
         }

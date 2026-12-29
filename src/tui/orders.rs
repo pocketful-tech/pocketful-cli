@@ -290,11 +290,7 @@ impl OrdersView {
     }
 
     fn key_at(&self, tab: Tab, idx: usize) -> Option<String> {
-        if tab == Tab::Gtt {
-            self.gtts.get(idx).map(|g| g.id())
-        } else {
-            self.orders.iter().filter(|r| tab.takes(r)).nth(idx).map(|r| r.key())
-        }
+        if tab == Tab::Gtt { self.gtts.get(idx).map(|g| g.id()) } else { self.orders.iter().filter(|r| tab.takes(r)).nth(idx).map(|r| r.key()) }
     }
 
     /// Keep the cursor on the same row after the list changed.
@@ -302,11 +298,8 @@ impl OrdersView {
         for t in Tab::ALL {
             let n = t.index();
             let Some(k) = self.sel_key[n].clone() else { continue };
-            let pos = if t == Tab::Gtt {
-                self.gtts.iter().position(|g| g.id() == k)
-            } else {
-                self.orders.iter().filter(|r| t.takes(r)).position(|r| r.key() == k)
-            };
+            let pos =
+                if t == Tab::Gtt { self.gtts.iter().position(|g| g.id() == k) } else { self.orders.iter().filter(|r| t.takes(r)).position(|r| r.key() == k) };
             if let Some(p) = pos {
                 self.sel[n] = p;
             }

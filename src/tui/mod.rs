@@ -35,15 +35,8 @@ use theme::Theme;
 const SHELL: &str = "shell";
 
 /// Global shortcuts shown in help and the footer.
-pub const GLOBAL_KEYS: &[(&str, &str)] = &[
-    ("1-5", "workspaces"),
-    ("Ctrl-K /", "search"),
-    ("b / s", "buy / sell"),
-    ("c / o", "chart / chain"),
-    ("T", "theme"),
-    ("?", "help"),
-    ("q", "quit"),
-];
+pub const GLOBAL_KEYS: &[(&str, &str)] =
+    &[("1-5", "workspaces"), ("Ctrl-K /", "search"), ("b / s", "buy / sell"), ("c / o", "chart / chain"), ("t", "theme"), ("?", "help"), ("q", "quit")];
 
 struct SessionInfo {
     account: Account,
@@ -68,9 +61,10 @@ struct Shell {
 pub fn run(g: GlobalArgs) -> Result<()> {
     // POCKETFUL_THEME wins, then --no-color / NO_COLOR (accessibility beats a saved preference), then the saved theme.
     let no_color = g.no_color || std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
-    let theme = std::env::var("POCKETFUL_THEME").ok().and_then(|n| Theme::by_name(&n)).unwrap_or_else(|| {
-        if no_color { Theme::mono() } else { palette::saved_theme().unwrap_or_default() }
-    });
+    let theme = std::env::var("POCKETFUL_THEME")
+        .ok()
+        .and_then(|n| Theme::by_name(&n))
+        .unwrap_or_else(|| if no_color { Theme::mono() } else { palette::saved_theme().unwrap_or_default() });
     let (bus_tx, bus_rx) = mpsc::channel::<Bus>();
     let jobs = Jobs::start(&g, 4, bus_tx.clone());
     let cx = Cx {
@@ -79,6 +73,7 @@ pub fn run(g: GlobalArgs) -> Result<()> {
         feed: FeedCtl::off(),
         feed_state: FeedState::Off,
         ticks: Default::default(),
+        last_tick: None,
         account: None,
         read_only: false,
         g,
@@ -229,6 +224,7 @@ impl Shell {
             }
             Bus::Tick(t) => {
                 let key = (t.exchange, t.token);
+                self.cx.last_tick = Some(std::time::Instant::now());
                 core::merge_tick(self.cx.ticks.entry(key).or_insert_with(|| (*t).clone()), &t);
                 for v in self.views.iter_mut() {
                     v.on_tick(key.0, key.1, &mut self.cx);
@@ -245,7 +241,13 @@ impl Shell {
                     m.on_user(kind, &payload, &mut self.cx);
                 }
             }
-            Bus::FeedState(s) => self.cx.feed_state = s,
+            Bus::FeedState(s) => {
+                if s == FeedState::Live && self.cx.feed_state != FeedState::Live {
+                    // Count idle time from the moment the feed connects.
+                    self.cx.last_tick = Some(std::time::Instant::now());
+                }
+                self.cx.feed_state = s;
+            }
         }
         self.apply();
     }
@@ -291,7 +293,7 @@ impl Shell {
                 palette::open_help(&mut self.cx, hints);
                 return;
             }
-            KeyCode::Char('T') => {
+            KeyCode::Char('t' | 'T') if !ctrl => {
                 palette::open_themes(&mut self.cx);
                 return;
             }
@@ -428,11 +430,8 @@ impl Shell {
         f.render_widget(Block::new().style(Style::new().bg(t.surface)), r);
         let mut spans = vec![Span::styled(" pf ", Style::new().fg(t.on_accent).bg(t.accent).add_modifier(Modifier::BOLD)), Span::raw("  ")];
         for (w, label) in self.tab_spans() {
-            let st = if w == self.active {
-                Style::new().fg(t.accent).bg(t.selection).add_modifier(Modifier::BOLD)
-            } else {
-                Style::new().fg(t.muted).bg(t.surface)
-            };
+            let st =
+                if w == self.active { Style::new().fg(t.accent).bg(t.selection).add_modifier(Modifier::BOLD) } else { Style::new().fg(t.muted).bg(t.surface) };
             spans.push(Span::styled(label, st));
             spans.push(Span::styled(" ", Style::new().bg(t.surface)));
         }
@@ -449,7 +448,14 @@ impl Shell {
             right.push(Span::styled(format!("{} ", widgets::spinner(self.cx.frame)), t.accent()));
         }
         right.push(Span::styled(format!("{dot} "), dot_style));
-        right.push(Span::styled(format!("{feed}  "), t.muted()));
+        right.push(Span::styled(feed, t.muted()));
+        // Connected but quiet (market closed, or nothing subscribed is trading): say so, so the screen does not look frozen.
+        if self.cx.feed_state == FeedState::Live
+            && let Some(idle) = self.cx.last_tick.map(|i| i.elapsed().as_secs()).filter(|s| *s >= IDLE_AFTER_SECS)
+        {
+            right.push(Span::styled(format!(" · idle {}", idle_label(idle)), t.faint()));
+        }
+        right.push(Span::raw("  "));
         match &self.cx.account {
             Some(a) => {
                 let who = if a.name.is_empty() { a.client_id.clone() } else { format!("{} · {}", a.name, a.client_id) };
@@ -467,7 +473,7 @@ impl Shell {
     fn draw_footer(&self, f: &mut Frame, r: Rect, t: &Theme) {
         f.render_widget(Block::new().style(Style::new().bg(t.surface)), r);
         let mut hints = self.views[self.active.index()].hints();
-        hints.extend_from_slice(&[("/", "search"), ("?", "help"), ("q", "quit")]);
+        hints.extend_from_slice(&[("/", "search"), ("t", "theme"), ("?", "help"), ("q", "quit")]);
         f.render_widget(Paragraph::new(widgets::hint_line(t, &hints)), r);
     }
 
@@ -497,8 +503,27 @@ impl Shell {
     }
 }
 
+/// Seconds without a tick before the header says the live feed is idle.
+const IDLE_AFTER_SECS: u64 = 10;
+
+/// "12s", "4m", "2h".
+fn idle_label(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m", secs / 60),
+        _ => format!("{}h", secs / 3600),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn idle_label_units() {
+        assert_eq!(super::idle_label(12), "12s");
+        assert_eq!(super::idle_label(125), "2m");
+        assert_eq!(super::idle_label(7300), "2h");
+    }
+
     use super::*;
 
     /// The whole frame (header, every workspace, footer) for a fake signed-in session, as text.
@@ -514,7 +539,18 @@ mod tests {
             Box::new(portfolio::PortfolioView::new()),
             Box::new(orders::OrdersView::new()),
         ];
-        let mut shell = Shell { shown: vec![true; views.len()], views, active: ws, modal: None, cx, bus_tx, bus_rx, body: Rect::default(), last_second: Instant::now(), session_checked: true };
+        let mut shell = Shell {
+            shown: vec![true; views.len()],
+            views,
+            active: ws,
+            modal: None,
+            cx,
+            bus_tx,
+            bus_rx,
+            body: Rect::default(),
+            last_second: Instant::now(),
+            session_checked: true,
+        };
         widgets::snapshot(w, h, |f| shell.draw(f))
     }
 
@@ -552,7 +588,18 @@ mod tests {
             Box::new(portfolio::PortfolioView::new()),
             Box::new(orders::OrdersView::new()),
         ];
-        let mut shell = Shell { shown: vec![false; views.len()], views, active: Ws::Market, modal: None, cx, bus_tx, bus_rx, body: Rect::new(0, 1, 160, 43), last_second: Instant::now(), session_checked: false };
+        let mut shell = Shell {
+            shown: vec![false; views.len()],
+            views,
+            active: Ws::Market,
+            modal: None,
+            cx,
+            bus_tx,
+            bus_rx,
+            body: Rect::new(0, 1, 160, 43),
+            last_second: Instant::now(),
+            session_checked: false,
+        };
         let (w, h) = (160u16, 45u16);
         let pump = |shell: &mut Shell, secs: u64| {
             let end = Instant::now() + Duration::from_secs(secs);
@@ -631,7 +678,6 @@ mod tests {
         shot(&mut shell, "9-themes");
     }
 
-
     /// Live sign-in through the terminal's own screen (password + MPIN). Credentials come from
     /// POCKETFUL_ID / POCKETFUL_PASSWORD / POCKETFUL_MPIN and are never printed. Use a scratch POCKETFUL_CONFIG_DIR.
     #[test]
@@ -646,7 +692,18 @@ mod tests {
         let mut cx = widgets::test_cx();
         cx.jobs = Jobs::start(&g, 2, bus_tx.clone());
         let views: Vec<Box<dyn View>> = vec![Box::new(market::MarketView::new())];
-        let mut shell = Shell { shown: vec![false; 5], views, active: Ws::Market, modal: None, cx, bus_tx, bus_rx, body: Rect::new(0, 1, 120, 30), last_second: Instant::now(), session_checked: false };
+        let mut shell = Shell {
+            shown: vec![false; 5],
+            views,
+            active: Ws::Market,
+            modal: None,
+            cx,
+            bus_tx,
+            bus_rx,
+            body: Rect::new(0, 1, 120, 30),
+            last_second: Instant::now(),
+            session_checked: false,
+        };
         let pump = |shell: &mut Shell, secs: u64| {
             let end = Instant::now() + Duration::from_secs(secs);
             while Instant::now() < end {
@@ -714,4 +771,72 @@ mod tests {
         println!("signed out through the palette");
     }
 
+    /// PF_PROBE=MCX:CRUDEOIL: follow one instrument's ticks through the shell (feed -> bus -> cx.ticks -> screen).
+    #[test]
+    #[ignore]
+    fn live_tick_trace() {
+        let Ok(sym) = std::env::var("PF_PROBE") else { return };
+        crate::http::tls_provider_init();
+        let g = GlobalArgs { json: false, profile: None, yes: false, dry_run: false, debug: false, quiet: true, no_color: false, timeout: 20 };
+        let (bus_tx, bus_rx) = mpsc::channel::<Bus>();
+        let mut cx = widgets::test_cx();
+        cx.jobs = Jobs::start(&g, 4, bus_tx.clone());
+        let views: Vec<Box<dyn View>> = vec![
+            Box::new(market::MarketView::new()),
+            Box::new(chart::ChartView::new()),
+            Box::new(chain::ChainView::new()),
+            Box::new(portfolio::PortfolioView::new()),
+            Box::new(orders::OrdersView::new()),
+        ];
+        let mut shell = Shell {
+            shown: vec![false; views.len()],
+            views,
+            active: Ws::Market,
+            modal: None,
+            cx,
+            bus_tx,
+            bus_rx,
+            body: Rect::new(0, 1, 160, 43),
+            last_second: Instant::now(),
+            session_checked: false,
+        };
+        let inst = crate::app::App::new(g.clone()).unwrap().resolve(&sym).unwrap();
+        let key = (inst.exchange, inst.token as u32);
+        shell.check_session();
+        let start = Instant::now();
+        let mut focused = false;
+        let mut n_bus_ticks = 0;
+        let mut last_print = Instant::now();
+        while start.elapsed() < Duration::from_secs(30) {
+            while let Ok(m) = shell.bus_rx.try_recv() {
+                if let Bus::Tick(t) = &m
+                    && (t.exchange, t.token) == key
+                {
+                    n_bus_ticks += 1;
+                }
+                shell.on_bus(m);
+            }
+            if !focused && shell.cx.account.is_some() {
+                shell.cx.goto(Ws::Market, Some(inst.clone()));
+                shell.apply();
+                focused = true;
+            }
+            if shell.last_second.elapsed() >= Duration::from_secs(1) {
+                shell.last_second = Instant::now();
+                for v in shell.views.iter_mut() {
+                    v.on_second(&mut shell.cx);
+                }
+                shell.apply();
+            }
+            let txt = widgets::snapshot(160, 45, |f| shell.draw(f));
+            if last_print.elapsed() >= Duration::from_secs(3) {
+                last_print = Instant::now();
+                let ltp = shell.cx.ticks.get(&key).and_then(|t| t.ltp);
+                let row =
+                    txt.lines().find(|l| l.contains(&inst.symbol) && l.contains(',')).unwrap_or("").split_whitespace().take(5).collect::<Vec<_>>().join(" ");
+                println!("t={:>2}s feed={:?} bus_ticks={n_bus_ticks} cx.ltp={ltp:?} screen: {row}", start.elapsed().as_secs(), shell.cx.feed_state);
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
 }

@@ -210,15 +210,16 @@ fn finish_login(app: &mut App, token: &str, client_id: &str, name: &str, email: 
     let mut name = name.to_string();
     let mut email = email;
     if (name.is_empty() || email.is_none())
-        && let Ok(p) = app.api().post("v1/user/profile/getProfile", &json!({"clientId": client_id})) {
-            let p = p.get("profile").cloned().unwrap_or(p);
-            if name.is_empty() {
-                name = s(p.get("name"));
-            }
-            if email.is_none() {
-                email = Some(s(p.get("emailId"))).filter(|e| !e.is_empty());
-            }
+        && let Ok(p) = app.api().post("v1/user/profile/getProfile", &json!({"clientId": client_id}))
+    {
+        let p = p.get("profile").cloned().unwrap_or(p);
+        if name.is_empty() {
+            name = s(p.get("name"));
         }
+        if email.is_none() {
+            email = Some(s(p.get("emailId"))).filter(|e| !e.is_empty());
+        }
+    }
     let profile = app.profile.clone();
     let first_profile = app.cfg.profiles.values().all(|p| p.client_id.is_none());
     let p = app.cfg.profile_mut(&profile);
@@ -247,9 +248,10 @@ fn finish_login(app: &mut App, token: &str, client_id: &str, name: &str, email: 
 
 pub fn logout(app: &mut App) -> Result<()> {
     if let Ok(_c) = app.session()
-        && let Err(e) = app.api().delete_with("v2/user/logout", Some(&json!({})), Opts::default()) {
-            app.out.hint(&format!("server logout: {e}"));
-        }
+        && let Err(e) = app.api().delete_with("v2/user/logout", Some(&json!({})), Opts::default())
+    {
+        app.out.hint(&format!("server logout: {e}"));
+    }
     let name = app.profile.clone();
     if let Some(p) = app.cfg.profiles.get_mut(&name) {
         config::clear_token(&name, p);
@@ -297,8 +299,10 @@ pub fn profile(app: &mut App, cmd: ProfileCmd) -> Result<()> {
                     .cfg
                     .profiles
                     .iter()
-                    .map(|(n, p)| json!({"name": n, "current": *n == app.cfg.current, "clientId": p.client_id, "userName": p.name,
-                        "signedIn": p.token.is_some() || p.token_store.is_some(), "expired": p.expired, "readOnly": p.read_only}))
+                    .map(|(n, p)| {
+                        json!({"name": n, "current": *n == app.cfg.current, "clientId": p.client_id, "userName": p.name,
+                        "signedIn": p.token.is_some() || p.token_store.is_some(), "expired": p.expired, "readOnly": p.read_only})
+                    })
                     .collect();
                 app.out.json(&list);
                 return Ok(());
@@ -419,28 +423,40 @@ pub fn doctor(app: &mut App) -> Result<()> {
 
     let t0 = Instant::now();
     let r = app.api().get("v1/info/session", Opts::default());
-    checks.push(("api reachable".into(), r.is_ok(), match &r {
-        Ok(_) => format!("{} in {} ms", app.api_base(), t0.elapsed().as_millis()),
-        Err(e) => e.to_string(),
-    }));
+    checks.push((
+        "api reachable".into(),
+        r.is_ok(),
+        match &r {
+            Ok(_) => format!("{} in {} ms", app.api_base(), t0.elapsed().as_millis()),
+            Err(e) => e.to_string(),
+        },
+    ));
 
     match app.session() {
         Ok(c) => {
             let token = app.token().unwrap_or_default();
             let v = app.api().get("v3/authapis/validateToken", Opts::default().q("token", &token).q("userId", &c));
-            checks.push(("session".into(), v.is_ok(), match &v {
-                Ok(_) => format!("{c} on profile '{}'", app.profile),
-                Err(e) => e.to_string(),
-            }));
+            checks.push((
+                "session".into(),
+                v.is_ok(),
+                match &v {
+                    Ok(_) => format!("{c} on profile '{}'", app.profile),
+                    Err(e) => e.to_string(),
+                },
+            ));
             if v.is_ok() {
                 let t1 = Instant::now();
                 let mut feed = crate::feed::Feed::new(&app.feed_host(), &c, &token, app.g.debug);
                 let f = feed.connect();
                 feed.close();
-                checks.push(("market feed".into(), f.is_ok(), match &f {
-                    Ok(_) => format!("wss://{} in {} ms", app.feed_host(), t1.elapsed().as_millis()),
-                    Err(e) => e.to_string(),
-                }));
+                checks.push((
+                    "market feed".into(),
+                    f.is_ok(),
+                    match &f {
+                        Ok(_) => format!("wss://{} in {} ms", app.feed_host(), t1.elapsed().as_millis()),
+                        Err(e) => e.to_string(),
+                    },
+                ));
             }
         }
         Err(e) => checks.push(("session".into(), false, format!("{e} ({})", e.hint().unwrap_or_default()))),
@@ -496,11 +512,21 @@ pub fn api(app: &mut App, a: ApiArgs) -> Result<()> {
         replace_me(b, m);
     }
     let path = a.path.trim_start_matches('/').to_string();
-    let read = method == "GET" || path.contains("fetch") || path.contains("pendingOrder") || path.contains("completedOrder") || path.contains("getPositions")
-        || path.contains("scripInfo") || path.contains("lastTradedPrice") || path.contains("chartData") || path.contains("getProfile")
-        || path.contains("marginCalculations") || path.contains("brokerCharges") || path.contains("optionchain");
+    let read = method == "GET"
+        || path.contains("fetch")
+        || path.contains("pendingOrder")
+        || path.contains("completedOrder")
+        || path.contains("getPositions")
+        || path.contains("scripInfo")
+        || path.contains("lastTradedPrice")
+        || path.contains("chartData")
+        || path.contains("getProfile")
+        || path.contains("marginCalculations")
+        || path.contains("brokerCharges")
+        || path.contains("optionchain");
     if !read {
-        let plan = Plan { method: leak(&method), path: path.clone(), query: query.clone(), body: body.clone(), kind: "api".into(), warnings: vec![], slices: 1 };
+        let plan =
+            Plan { method: leak(&method), path: path.clone(), query: query.clone(), body: body.clone(), kind: "api".into(), warnings: vec![], slices: 1 };
         if !app.confirm(&format!("{method} {path}"), &[plan], None)? {
             return Ok(());
         }

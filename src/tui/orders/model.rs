@@ -128,7 +128,11 @@ impl OrdRow {
         num(self.row.get("filledQuantity"))
     }
     pub fn pending(&self) -> f64 {
-        if crate::util::numf(self.row.get("remainingQuantity")).is_finite() { num(self.row.get("remainingQuantity")) } else { (self.qty() - self.filled()).max(0.0) }
+        if crate::util::numf(self.row.get("remainingQuantity")).is_finite() {
+            num(self.row.get("remainingQuantity"))
+        } else {
+            (self.qty() - self.filled()).max(0.0)
+        }
     }
     pub fn price(&self) -> f64 {
         num(self.row.get("price"))
@@ -372,7 +376,11 @@ pub fn change_of(r: &OrdRow, is_new: bool, old_status: &str, old_filled: f64) ->
     let head = format!("{} {} {}", r.side_label(), qty, r.symbol());
     let reason = r.reason();
     if wire::is_action_rejected(&st) {
-        let why = if reason.is_empty() { wire::status_label(&st).to_ascii_lowercase() } else { format!("{} ({reason})", wire::status_label(&st).to_ascii_lowercase()) };
+        let why = if reason.is_empty() {
+            wire::status_label(&st).to_ascii_lowercase()
+        } else {
+            format!("{} ({reason})", wire::status_label(&st).to_ascii_lowercase())
+        };
         return Some((Level::Warn, format!("{head}: {why}"), Flash::Bad));
     }
     match state {

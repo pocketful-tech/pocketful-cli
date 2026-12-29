@@ -148,19 +148,17 @@ fn pos_json(p: &Pos) -> Value {
 }
 
 fn positions_table(app: &App, list: &[Pos]) -> Table {
-    let mut t = Table::new(vec![
-        col("SYMBOL").p(9),
-        col("PRODUCT").p(4),
-        rcol("QTY").p(8),
-        rcol("AVG").p(6),
-        rcol("LTP").p(7),
-        rcol("P&L").p(9),
-    ])
-    .empty("No positions today.");
+    let mut t = Table::new(vec![col("SYMBOL").p(9), col("PRODUCT").p(4), rcol("QTY").p(8), rcol("AVG").p(6), rcol("LTP").p(7), rcol("P&L").p(9)])
+        .empty("No positions today.");
     for p in list {
         let qty = if p.units == 0.0 { styled("0", Some(Style::Dim)) } else { signed_cell(p.units, money(p.units, 0)) };
         t.push(vec![
-            format!("{}{}", p.symbol, if p.exchange != "NSE" && p.exchange != "NFO" { format!(" {}", app.out.c(Style::Dim, &p.exchange)) } else { String::new() }).into(),
+            format!(
+                "{}{}",
+                p.symbol,
+                if p.exchange != "NSE" && p.exchange != "NFO" { format!(" {}", app.out.c(Style::Dim, &p.exchange)) } else { String::new() }
+            )
+            .into(),
             p.product.as_str().into(),
             qty,
             if p.avg > 0.0 { m2(p.avg) } else { String::new() }.into(),
@@ -202,9 +200,10 @@ pub fn positions(app: &mut App, a: PositionsArgs) -> Result<()> {
     let mut last = Instant::now() - Duration::from_secs(1);
     loop {
         if let Some(crate::feed::Frame::Tick(t)) = feed.next(Duration::from_millis(250))
-            && let Some(l) = t.ltp {
-                ltp.insert((t.exchange, u64::from(t.token)), l);
-            }
+            && let Some(l) = t.ltp
+        {
+            ltp.insert((t.exchange, u64::from(t.token)), l);
+        }
         if last.elapsed() < Duration::from_millis(250) {
             continue;
         }
@@ -212,12 +211,18 @@ pub fn positions(app: &mut App, a: PositionsArgs) -> Result<()> {
         let cur: Vec<Pos> = list.iter().filter_map(|p| pos_of(&p.row, ltp.get(&(p.ex_code, p.token)).copied())).collect();
         let total: f64 = cur.iter().map(|p| p.mtm).sum();
         if app.g.json {
-            app.out.line(&json!({"time": crate::util::now_ms(), "totalPnl": crate::util::round(total, 2), "positions": cur.iter().map(pos_json).collect::<Vec<_>>()}));
+            app.out.line(
+                &json!({"time": crate::util::now_ms(), "totalPnl": crate::util::round(total, 2), "positions": cur.iter().map(pos_json).collect::<Vec<_>>()}),
+            );
             continue;
         }
         let body = positions_table(app, &cur).render(app.out.width, app.out.color);
-        app.out.print(&format!("\x1b[H\x1b[2J{body}\n\n{}  {}   {}", app.out.c(Style::Dim, "Total P&L"), app.out.signed(total, &signed_money(total)),
-            app.out.c(Style::Dim, &format!("live {} · Ctrl+C to stop", ist_time(crate::util::now_ms())))));
+        app.out.print(&format!(
+            "\x1b[H\x1b[2J{body}\n\n{}  {}   {}",
+            app.out.c(Style::Dim, "Total P&L"),
+            app.out.signed(total, &signed_money(total)),
+            app.out.c(Style::Dim, &format!("live {} · Ctrl+C to stop", ist_time(crate::util::now_ms())))
+        ));
     }
 }
 
@@ -414,8 +419,17 @@ pub fn trades(app: &mut App) -> Result<()> {
         app.out.json(&rows.iter().map(order_json).collect::<Vec<_>>());
         return Ok(());
     }
-    let mut t = Table::new(vec![col("TIME").p(6), col("SYMBOL").p(9), col("SIDE").p(8), rcol("QTY").p(8), rcol("PRICE").p(8), rcol("VALUE").p(4), col("PRODUCT").p(3), col("ORDER").p(2)])
-        .empty("No trades today.");
+    let mut t = Table::new(vec![
+        col("TIME").p(6),
+        col("SYMBOL").p(9),
+        col("SIDE").p(8),
+        rcol("QTY").p(8),
+        rcol("PRICE").p(8),
+        rcol("VALUE").p(4),
+        col("PRODUCT").p(3),
+        col("ORDER").p(2),
+    ])
+    .empty("No trades today.");
     for r in &rows {
         let j = order_json(r);
         let q = num(r.get("filledQuantity"));

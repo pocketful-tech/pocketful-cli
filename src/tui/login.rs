@@ -225,7 +225,8 @@ enum QrMsg {
 /// Same decisions as `qr::login`: check for the approval token first, then CONNECTED, then a fresh code.
 fn classify_qr(msg: &Value) -> QrMsg {
     let token = ["authToken", "token"].iter().map(|k| s(msg.get(*k))).find(|t| !t.is_empty());
-    let id = ["clientId", "clientCode"].iter().map(|k| s(msg.get(*k))).find(|t| !t.is_empty()).or_else(|| token.as_deref().and_then(crate::qr::client_id_from_jwt));
+    let id =
+        ["clientId", "clientCode"].iter().map(|k| s(msg.get(*k))).find(|t| !t.is_empty()).or_else(|| token.as_deref().and_then(crate::qr::client_id_from_jwt));
     if let (Some(token), Some(id)) = (token, id) {
         let token = token.trim();
         let token = token.strip_prefix("Bearer ").unwrap_or(token).trim().to_string();
@@ -275,7 +276,13 @@ fn decode_png(bytes: &[u8]) -> Option<(usize, usize, Vec<bool>)> {
             let i = y * stride + x * ch;
             let p = buf.get(i..i + ch)?;
             let lum = if ch >= 3 { (u32::from(p[0]) * 3 + u32::from(p[1]) * 6 + u32::from(p[2])) / 10 } else { u32::from(p[0]) };
-            let alpha = if ch == 2 { p[1] } else if ch == 4 { p[3] } else { 255 };
+            let alpha = if ch == 2 {
+                p[1]
+            } else if ch == 4 {
+                p[3]
+            } else {
+                255
+            };
             dark[y * w + x] = alpha > 127 && lum < 128;
         }
     }
@@ -360,7 +367,8 @@ enum Screen {
     SetMpin,
 }
 
-const MENU: [&str; 4] = ["Scan a QR code with the Pocketful app", "Client id, password and MPIN", "Email one-time code", "Quit and use `pf login` in the shell"];
+const MENU: [&str; 4] =
+    ["Scan a QR code with the Pocketful app", "Client id, password and MPIN", "Email one-time code", "Quit and use `pf login` in the shell"];
 
 struct Login {
     screen: Screen,
@@ -723,9 +731,7 @@ fn black() -> Color {
 fn qr_lines(grid: &Grid, quiet: usize) -> Vec<Line<'static>> {
     let n = grid.iter().map(Vec::len).max().unwrap_or(0);
     let (sx, sy) = (n + 2 * quiet, grid.len() + 2 * quiet);
-    let at = |r: usize, c: usize| -> bool {
-        r >= quiet && c >= quiet && grid.get(r - quiet).and_then(|row| row.get(c - quiet)).copied().unwrap_or(false)
-    };
+    let at = |r: usize, c: usize| -> bool { r >= quiet && c >= quiet && grid.get(r - quiet).and_then(|row| row.get(c - quiet)).copied().unwrap_or(false) };
     (0..sy)
         .step_by(2)
         .map(|r| {
@@ -778,10 +784,7 @@ impl Login {
         let t = &cx.theme;
         let r = centered(area, area.width.saturating_sub(4).clamp(20, 64), 14);
         let inner = modal_frame(f, r, t, "Sign in to Pocketful");
-        let mut lines = vec![
-            Line::from(Span::styled(format!("No saved session for profile '{}'.", self.profile), t.muted())),
-            Line::from(""),
-        ];
+        let mut lines = vec![Line::from(Span::styled(format!("No saved session for profile '{}'.", self.profile), t.muted())), Line::from("")];
         for (i, m) in MENU.iter().enumerate() {
             let on = i == self.menu;
             let style = if on { t.selected() } else { Style::new().fg(t.fg) };
@@ -818,7 +821,13 @@ impl Login {
                 "Blocked? Quit and run `pf login --unblock`. Forgot it? `pf login --forgot-password`.",
                 vec![("Enter", "next / sign in"), ("Tab", "switch"), ("Esc", "back")],
             ),
-            Screen::Email => ("Sign in with email", "We will send a one-time code to your registered email.".into(), vec!["Registered email"], "", vec![("Enter", "send code"), ("Esc", "back")]),
+            Screen::Email => (
+                "Sign in with email",
+                "We will send a one-time code to your registered email.".into(),
+                vec!["Registered email"],
+                "",
+                vec![("Enter", "send code"), ("Esc", "back")],
+            ),
             Screen::Otp => (
                 "Sign in with email",
                 format!("Code sent to {}.", self.otp_ref.as_ref().map(|x| x.1.as_str()).unwrap_or("your email")),
@@ -827,8 +836,18 @@ impl Login {
                 vec![("Enter", "verify"), ("Esc", "back")],
             ),
             Screen::Mpin => {
-                let who = self.challenge.as_ref().map(|c| if c.name.is_empty() { c.login_id.clone() } else { format!("{} ({})", c.name, c.login_id) }).unwrap_or_default();
-                ("Enter your MPIN", format!("Signing in as {who}."), vec!["MPIN"], "Forgot your MPIN? Quit and run `pf login --forgot-mpin`.", vec![("Enter", "sign in"), ("Esc", "start over")])
+                let who = self
+                    .challenge
+                    .as_ref()
+                    .map(|c| if c.name.is_empty() { c.login_id.clone() } else { format!("{} ({})", c.name, c.login_id) })
+                    .unwrap_or_default();
+                (
+                    "Enter your MPIN",
+                    format!("Signing in as {who}."),
+                    vec!["MPIN"],
+                    "Forgot your MPIN? Quit and run `pf login --forgot-mpin`.",
+                    vec![("Enter", "sign in"), ("Esc", "start over")],
+                )
             }
             _ => (
                 "Set a new MPIN",
@@ -902,11 +921,8 @@ impl Login {
             (Rect { x, width: cols.min(q.width), ..q }, tx)
         };
         f.render_widget(Paragraph::new(qr_lines(g, quiet)), qr_r);
-        let mut lines = vec![
-            Line::from(Span::styled("Scan with the Pocketful app", t.bold())),
-            Line::from(Span::styled("Profile > Scan QR", t.muted())),
-            Line::from(""),
-        ];
+        let mut lines =
+            vec![Line::from(Span::styled("Scan with the Pocketful app", t.bold())), Line::from(Span::styled("Profile > Scan QR", t.muted())), Line::from("")];
         if let Some((e, h)) = &self.err {
             lines.push(Line::from(Span::styled(e.clone(), Style::new().fg(t.down))));
             if let Some(h) = h {
@@ -937,7 +953,10 @@ impl Login {
             match &self.code {
                 Some(Code { grid: Some(g), .. }) => {
                     let (c, rw) = qr_size(g, 1);
-                    lines.push(Line::from(Span::styled(format!("This window is too small for the QR code (needs {} x {}).", c + 4, rw + 4), Style::new().fg(t.warn))));
+                    lines.push(Line::from(Span::styled(
+                        format!("This window is too small for the QR code (needs {} x {}).", c + 4, rw + 4),
+                        Style::new().fg(t.warn),
+                    )));
                     lines.push(Line::from("Make the terminal bigger or zoom out, then it appears here."));
                 }
                 _ => lines.push(Line::from(Span::styled("The code could not be drawn here.", Style::new().fg(t.warn)))),
@@ -966,9 +985,9 @@ impl Login {
 mod tests {
     use super::*;
     use crate::tui::widgets::{snapshot, test_cx};
-    use ratatui::crossterm::event::KeyModifiers;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::KeyModifiers;
 
     fn key(c: KeyCode) -> KeyEvent {
         KeyEvent::new(c, KeyModifiers::NONE)
@@ -1121,16 +1140,33 @@ mod tests {
         m.screen = Screen::Cred;
         m.seq = 3;
         m.busy = Some("Signing in");
-        let ch = Challenge { login_id: "AB123".into(), name: "Asha".into(), email: None, kind: ChallengeKind::Mpin { twofa_token: "t".into(), twofa_type: "PIN".into() } };
+        let ch = Challenge {
+            login_id: "AB123".into(),
+            name: "Asha".into(),
+            email: None,
+            kind: ChallengeKind::Mpin { twofa_token: "t".into(), twofa_type: "PIN".into() },
+        };
         // Stale result is ignored.
         m.on_job(done("cred:2", Out::Challenge(ch)), &mut cx);
         assert_eq!(m.screen, Screen::Cred);
-        let ch = Challenge { login_id: "AB123".into(), name: "Asha".into(), email: None, kind: ChallengeKind::Mpin { twofa_token: "t".into(), twofa_type: "PIN".into() } };
+        let ch = Challenge {
+            login_id: "AB123".into(),
+            name: "Asha".into(),
+            email: None,
+            kind: ChallengeKind::Mpin { twofa_token: "t".into(), twofa_type: "PIN".into() },
+        };
         m.on_job(done("cred:3", Out::Challenge(ch)), &mut cx);
         assert_eq!(m.screen, Screen::Mpin);
         // Error shows inline with its hint.
         m.busy = Some("x");
-        m.on_job(JobDone { owner: ID, tag: "mpin:3".into(), result: Err(Error::Api { status: 400, code: Some("49001".into()), message: "Account blocked".into(), body: None, transport: None }) }, &mut cx);
+        m.on_job(
+            JobDone {
+                owner: ID,
+                tag: "mpin:3".into(),
+                result: Err(Error::Api { status: 400, code: Some("49001".into()), message: "Account blocked".into(), body: None, transport: None }),
+            },
+            &mut cx,
+        );
         let (e, h) = m.err.clone().unwrap();
         assert_eq!(e, "Account blocked");
         assert!(h.unwrap().contains("--unblock"));
@@ -1144,7 +1180,12 @@ mod tests {
         let mut cx = test_cx();
         let mut m = Login::new(&cx);
         m.screen = Screen::SetMpin;
-        m.challenge = Some(Challenge { login_id: "A".into(), name: String::new(), email: None, kind: ChallengeKind::SetMpin { auth_token: "x".into(), twofa_type: "PIN".into() } });
+        m.challenge = Some(Challenge {
+            login_id: "A".into(),
+            name: String::new(),
+            email: None,
+            kind: ChallengeKind::SetMpin { auth_token: "x".into(), twofa_type: "PIN".into() },
+        });
         type_str(&mut m, &mut cx, "12a4");
         m.on_key(key(KeyCode::Tab), &mut cx);
         type_str(&mut m, &mut cx, "12a4");
@@ -1188,7 +1229,12 @@ mod tests {
             let mut m = Login::new(&cx);
             m.screen = Screen::Mpin;
             m.mpin.set("12");
-            m.challenge = Some(Challenge { login_id: "AB1234".into(), name: "Asha Rao".into(), email: None, kind: ChallengeKind::Mpin { twofa_token: "t".into(), twofa_type: "PIN".into() } });
+            m.challenge = Some(Challenge {
+                login_id: "AB1234".into(),
+                name: "Asha Rao".into(),
+                email: None,
+                kind: ChallengeKind::Mpin { twofa_token: "t".into(), twofa_type: "PIN".into() },
+            });
             let s = snapshot(w, h, |f| m.render(f, f.area(), &cx));
             if show {
                 println!("--- login mpin {w}x{h}\n{s}");

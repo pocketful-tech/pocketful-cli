@@ -181,8 +181,10 @@ impl App {
         for (k, v) in fields {
             lines.push(format!("  {}  {v}", self.out.c(Style::Dim, &format!("{k:<w$}"))));
         }
-        lines.join("
-")
+        lines.join(
+            "
+",
+        )
     }
 
     fn request_view(&self, p: &Plan) -> Value {
@@ -203,11 +205,9 @@ impl App {
         let opts = Opts { query: p.query.clone(), ..Default::default() };
         let r = self.api().send(p.method, &p.path, p.body.as_ref(), &opts);
         match r {
-            Err(e) if e.outcome_unknown() => Err(Error::hinted(
-                "OutcomeUnknown",
-                format!("{e}: the request may or may not have been applied"),
-                "check `pf orders` before retrying",
-            )),
+            Err(e) if e.outcome_unknown() => {
+                Err(Error::hinted("OutcomeUnknown", format!("{e}: the request may or may not have been applied"), "check `pf orders` before retrying"))
+            }
             r => r,
         }
     }
@@ -226,7 +226,8 @@ impl App {
         let mut row: Row = raw.as_object().cloned().unwrap_or_default();
         row.entry("exchange").or_insert(json!(ex));
         row.entry("token").or_insert(json!(token));
-        let mut inst = instruments::normalize(&row, Some(ex), is_index).ok_or_else(|| Error::not_found(format!("Unknown instrument {}:{token}", instruments::exchange_name(ex))))?;
+        let mut inst = instruments::normalize(&row, Some(ex), is_index)
+            .ok_or_else(|| Error::not_found(format!("Unknown instrument {}:{token}", instruments::exchange_name(ex))))?;
         inst.exchange = ex;
         inst.token = token;
         Ok(inst)
@@ -306,7 +307,10 @@ impl App {
             let mut words: Vec<&str> = names[0].split_whitespace().collect();
             while !words.is_empty() {
                 let hits = self.search_class(&words.join(" "), scope, Some("INDEX"))?;
-                if let Some(i) = hits.into_iter().find(|i| i.is_index && (wanted.contains(&norm(&i.trading_symbol)) || wanted.contains(&norm(&i.name)) || wanted.contains(&norm(&i.symbol)))) {
+                if let Some(i) = hits
+                    .into_iter()
+                    .find(|i| i.is_index && (wanted.contains(&norm(&i.trading_symbol)) || wanted.contains(&norm(&i.name)) || wanted.contains(&norm(&i.symbol))))
+                {
                     return Ok((i, true));
                 }
                 words.pop();
@@ -324,11 +328,16 @@ impl App {
         };
         let mut cands: Vec<Instrument> = hits.into_iter().filter(|i| !i.is_index && exact(i) && (!ex_given || i.exchange == ex)).collect();
         // Prefer NSE, then BSE, then the rest; and -EQ over other series.
-        cands.sort_by_key(|i| (match i.exchange {
-            instruments::NSE => 0,
-            instruments::BSE => 1,
-            _ => 2,
-        }, !i.trading_symbol.to_ascii_uppercase().ends_with("-EQ")));
+        cands.sort_by_key(|i| {
+            (
+                match i.exchange {
+                    instruments::NSE => 0,
+                    instruments::BSE => 1,
+                    _ => 2,
+                },
+                !i.trading_symbol.to_ascii_uppercase().ends_with("-EQ"),
+            )
+        });
         if cands.is_empty() && (!ex_given || !instruments::is_equity(ex)) {
             // "MCX:CRUDEOIL", "NFO:BANKNIFTY": the nearest live future of that underlying.
             let today = crate::util::ist_date(crate::util::now_ms());
@@ -369,7 +378,8 @@ impl App {
     /// lastTradedPrice (rupees; 0 when unavailable).
     pub fn ltp(&mut self, inst: &Instrument) -> Result<f64> {
         self.session()?;
-        let body = json!({"exchange": instruments::exchange_name(inst.exchange), "segment": instruments::ltp_segment(inst.exchange), "token": inst.token.to_string()});
+        let body =
+            json!({"exchange": instruments::exchange_name(inst.exchange), "segment": instruments::ltp_segment(inst.exchange), "token": inst.token.to_string()});
         let d = self.api().post("v1/orderapis/lastTradedPrice", &body)?;
         Ok(match &d {
             Value::Object(o) => num(o.get("price").or_else(|| o.get("data").and_then(|x| x.get("price")))),
@@ -485,7 +495,8 @@ pub fn prompt_secret(label: &str) -> Result<String> {
     if !std::io::stdin().is_terminal() {
         return Err(Error::usage(format!("{label} needed (stdin is not a terminal)")));
     }
-    let v = rpassword::prompt_password(format!("{label}: ")).map_err(|e| if e.kind() == std::io::ErrorKind::Interrupted { Error::Cancelled } else { e.into() })?;
+    let v =
+        rpassword::prompt_password(format!("{label}: ")).map_err(|e| if e.kind() == std::io::ErrorKind::Interrupted { Error::Cancelled } else { e.into() })?;
     Ok(v.trim().to_string())
 }
 

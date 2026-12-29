@@ -30,7 +30,7 @@ Installer options are environment variables:
 | `PF_VERSION` | Version to install, without the `pf-v` prefix. Default: the latest `pf-v*` release |
 | `PF_INSTALL_DIR` | Install folder |
 | `PF_REPO` | GitHub repository to download from (default `pocketful-tech/pocketful-cli`) |
-| `GITHUB_TOKEN` | Needed when the repository is private. See [Releasing](releasing.md#private-repository) |
+| `GITHUB_TOKEN` | Optional. Raises the GitHub API rate limit if the installer gets refused |
 
 ### Manual download
 

@@ -7,10 +7,10 @@ mod table;
 use crate::error::Error;
 use crate::feed::FeedMode;
 use crate::instruments::Instrument;
+use crate::out::money;
 use crate::planner;
 use crate::tui::core::{Cx, JobDone, View, Ws};
 use crate::tui::theme::Theme;
-use crate::out::money;
 use crate::tui::widgets::{self, bar, compact, panel, panel_note, pct, signed_money};
 use crate::wire::{self, Holding};
 use model::{HoldSort, HoldTotals, HoldView, PosItem, hold_totals, hold_view, margin_split, pos_totals, sort_order, sort_positions};
@@ -140,7 +140,8 @@ impl PortfolioView {
             let rows = app.positions()?;
             let mut out = vec![];
             for r in &rows {
-                let key = crate::instruments::parse_exchange(r.get("exchange")).map(|e| (e.0, crate::util::num(r.get("instrumentToken").or_else(|| r.get("token"))) as u64));
+                let key = crate::instruments::parse_exchange(r.get("exchange"))
+                    .map(|e| (e.0, crate::util::num(r.get("instrumentToken").or_else(|| r.get("token"))) as u64));
                 let inst = match key.and_then(|k| known.get(&k)) {
                     Some(i) => Some(i.clone()),
                     None => app.inst_of_row(r).ok(),
@@ -282,7 +283,8 @@ impl PortfolioView {
         }
         lines.push(String::new());
         lines.push("Every order is a MARKET order. This cannot be undone.".into());
-        let items = open.iter().map(|p| planner::SquareOff { exchange: p.exchange.clone(), token: p.token, net: p.wire_net, product: p.product.clone() }).collect();
+        let items =
+            open.iter().map(|p| planner::SquareOff { exchange: p.exchange.clone(), token: p.token, net: p.wire_net, product: p.product.clone() }).collect();
         Self::confirm_exit(cx, "EXIT ALL POSITIONS", lines, true, items);
     }
 
@@ -346,7 +348,9 @@ impl PortfolioView {
         let what = if done.tag.ends_with("convert") { "Conversion" } else { "Square-off" };
         match done.take::<()>() {
             Ok(()) => cx.success(format!("{what} sent")),
-            Err(e) if e.kind() == "OutcomeUnknown" => cx.warn(format!("{what}: outcome unknown, the request may have gone through. Check Orders and Positions before retrying.")),
+            Err(e) if e.kind() == "OutcomeUnknown" => {
+                cx.warn(format!("{what}: outcome unknown, the request may have gone through. Check Orders and Positions before retrying."))
+            }
             Err(e) => cx.err(&e),
         }
         self.load_pos(cx);
@@ -572,11 +576,7 @@ fn fit_money(n: f64, w: usize) -> String {
 
 fn signed_fit(n: f64, w: usize) -> String {
     let full = signed_money(n);
-    if full.chars().count() <= w {
-        full
-    } else {
-        format!("{}{}", if n > 0.0 { "+" } else { "" }, compact(n))
-    }
+    if full.chars().count() <= w { full } else { format!("{}{}", if n > 0.0 { "+" } else { "" }, compact(n)) }
 }
 
 fn card(f: &mut Frame, r: Rect, t: &Theme, title: &str, big: String, big_style: Style, sub: Vec<Span<'static>>) {
@@ -614,7 +614,10 @@ impl PortfolioView {
         let ht: Option<HoldTotals> = hv.as_ref().map(|v| hold_totals(v));
 
         let (big, st) = pt.as_ref().map_or_else(dash, |p| (signed_fit(p.mtm, iw), t.signed(p.mtm)));
-        let sub = pt.as_ref().map(|p| vec![muted(if narrow { format!("{} open", p.open) } else { format!("{} open · {} closed", p.open, p.closed) })]).unwrap_or_default();
+        let sub = pt
+            .as_ref()
+            .map(|p| vec![muted(if narrow { format!("{} open", p.open) } else { format!("{} open · {} closed", p.open, p.closed) })])
+            .unwrap_or_default();
         card(f, rects[0], t, "Day P&L", big, st, sub);
 
         let total = match (&pt, &ht) {
@@ -625,16 +628,25 @@ impl PortfolioView {
         card(f, rects[1], t, "Total P&L", big, st, vec![muted(if narrow { "pos + hold".into() } else { "positions + holdings".into() })]);
 
         let (big, st) = ht.as_ref().map_or_else(dash, |h| (fit_money(h.value, iw), t.bold()));
-        let sub = ht.as_ref().map(|h| vec![muted(if narrow { String::new() } else { format!("inv {} ", compact(h.invested)) }), Span::styled(pct(h.pnl_pct), t.signed(h.pnl))]).unwrap_or_default();
+        let sub = ht
+            .as_ref()
+            .map(|h| vec![muted(if narrow { String::new() } else { format!("inv {} ", compact(h.invested)) }), Span::styled(pct(h.pnl_pct), t.signed(h.pnl))])
+            .unwrap_or_default();
         card(f, rects[2], t, "Holdings", big, st, sub);
 
         let (big, st) = ht.as_ref().map_or_else(dash, |h| (signed_fit(h.day, iw), t.signed(h.day)));
-        let sub = ht.as_ref().map(|h| vec![Span::styled(pct(h.day_pct), t.signed(h.day)), muted(if narrow { String::new() } else { " today".into() })]).unwrap_or_default();
+        let sub = ht
+            .as_ref()
+            .map(|h| vec![Span::styled(pct(h.day_pct), t.signed(h.day)), muted(if narrow { String::new() } else { " today".into() })])
+            .unwrap_or_default();
         card(f, rects[3], t, ttl("Holdings day", "Day (hold)"), big, st, sub);
 
         let ms = self.funds.data.as_ref().map(|r| margin_split(r));
         let (big, st) = ms.as_ref().map_or_else(dash, |m| (fit_money(m.avail, iw), t.bold()));
-        let sub = ms.as_ref().map(|m| vec![muted(if narrow { format!("used {:.0}%", m.util * 100.0) } else { format!("used {} · {:.0}%", compact(m.used), m.util * 100.0) })]).unwrap_or_default();
+        let sub = ms
+            .as_ref()
+            .map(|m| vec![muted(if narrow { format!("used {:.0}%", m.util * 100.0) } else { format!("used {} · {:.0}%", compact(m.used), m.util * 100.0) })])
+            .unwrap_or_default();
         card(f, rects[4], t, ttl("Available margin", "Margin"), big, st, sub);
     }
 
@@ -653,7 +665,8 @@ impl PortfolioView {
                 None => format!(" {} ", tab.label()),
             };
             let w = label.chars().count() as u16;
-            let st = if tab == self.tab { Style::new().fg(t.on_accent).bg(t.accent).add_modifier(Modifier::BOLD) } else { Style::new().fg(t.muted).bg(t.surface2) };
+            let st =
+                if tab == self.tab { Style::new().fg(t.on_accent).bg(t.accent).add_modifier(Modifier::BOLD) } else { Style::new().fg(t.muted).bg(t.surface2) };
             self.tab_rects.push((tab, Rect { x, y: area.y, width: w.min(area.width.saturating_sub(x - area.x)), height: 1 }));
             spans.push(Span::styled(label, st));
             spans.push(Span::raw(" "));
@@ -759,7 +772,15 @@ impl PortfolioView {
             Self::empty_panel(f, area, cx, "Positions", note, "No open positions today");
             return;
         }
-        let cols = [flex("SYMBOL", 18), col("PROD", 5, false, 1), col("QTY", 9, true, 0), col("AVG", 10, true, 3), col("LTP", 10, true, 1), col("P&L", 12, true, 0), col("P&L%", 8, true, 2)];
+        let cols = [
+            flex("SYMBOL", 18),
+            col("PROD", 5, false, 1),
+            col("QTY", 9, true, 0),
+            col("AVG", 10, true, 3),
+            col("LTP", 10, true, 1),
+            col("P&L", 12, true, 0),
+            col("P&L%", 8, true, 2),
+        ];
         let mut rows = vec![];
         let mut dim = vec![];
         for p in &items {
@@ -874,8 +895,17 @@ impl PortfolioView {
             let w = inner.width.saturating_sub(8);
             let filled = bar(ms.util, w);
             let track = "░".repeat((w as usize).saturating_sub(filled.chars().count()));
-            let l1 = Line::from(vec![Span::styled("Available ", t.muted()), Span::styled(money(ms.avail, 2), t.bold()), Span::styled("   Used ", t.muted()), Span::styled(money(ms.used, 2), t.bold())]);
-            let l2 = Line::from(vec![Span::styled(filled, Style::new().fg(color)), Span::styled(track, t.faint()), Span::styled(format!(" {:>5.1}%", ms.util * 100.0), Style::new().fg(color))]);
+            let l1 = Line::from(vec![
+                Span::styled("Available ", t.muted()),
+                Span::styled(money(ms.avail, 2), t.bold()),
+                Span::styled("   Used ", t.muted()),
+                Span::styled(money(ms.used, 2), t.bold()),
+            ]);
+            let l2 = Line::from(vec![
+                Span::styled(filled, Style::new().fg(color)),
+                Span::styled(track, t.faint()),
+                Span::styled(format!(" {:>5.1}%", ms.util * 100.0), Style::new().fg(color)),
+            ]);
             f.render_widget(Paragraph::new(vec![l1, l2]), inner);
         }
         let b = panel_note(t, "Funds", note, true);
@@ -904,7 +934,11 @@ impl PortfolioView {
             let vs = if pnl { signed_money(*v) } else { money(*v, 2) };
             let st = if pnl { t.signed(*v) } else { t.bold() };
             let label: String = name.chars().take(lw).collect();
-            let line = Line::from(vec![Span::styled(format!(" {label:<lw$}"), t.muted()), Span::styled(format!("{vs:>vw$}"), st)]).style(if k == sel { t.selected() } else { Style::new() });
+            let line = Line::from(vec![Span::styled(format!(" {label:<lw$}"), t.muted()), Span::styled(format!("{vs:>vw$}"), st)]).style(if k == sel {
+                t.selected()
+            } else {
+                Style::new()
+            });
             f.render_widget(Paragraph::new(line), Rect { x: inner.x, y: inner.y + (k - off) as u16, width: inner.width, height: 1 });
         }
         self.funds.data = Some(rows);

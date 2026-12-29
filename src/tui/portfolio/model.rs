@@ -131,7 +131,11 @@ pub fn hold_view(idx: usize, h: &Holding, live: Option<f64>) -> HoldView {
     // No price at all (illiquid / feed gap): show cost as value and no P&L instead of a fake -100%.
     let priced = ltp > 0.0;
     let pnl = if priced { wire::fix(h.quantity * ltp - h.avg * h.quantity, 2) } else { 0.0 };
-    let (day, day_pct) = if h.prev_close > 0.0 && ltp > 0.0 { (wire::fix((ltp - h.prev_close) * h.available, 2), (ltp - h.prev_close) / h.prev_close * 100.0) } else { (0.0, 0.0) };
+    let (day, day_pct) = if h.prev_close > 0.0 && ltp > 0.0 {
+        (wire::fix((ltp - h.prev_close) * h.available, 2), (ltp - h.prev_close) / h.prev_close * 100.0)
+    } else {
+        (0.0, 0.0)
+    };
     HoldView {
         idx,
         ltp,
@@ -160,7 +164,14 @@ pub fn hold_totals(v: &[HoldView]) -> HoldTotals {
     let pnl: f64 = v.iter().map(|h| h.pnl).sum();
     let day: f64 = v.iter().map(|h| h.day).sum();
     let prev = value - day;
-    HoldTotals { invested, value, pnl, pnl_pct: if invested > 0.0 { pnl / invested * 100.0 } else { 0.0 }, day, day_pct: if prev > 0.0 { day / prev * 100.0 } else { 0.0 } }
+    HoldTotals {
+        invested,
+        value,
+        pnl,
+        pnl_pct: if invested > 0.0 { pnl / invested * 100.0 } else { 0.0 },
+        day,
+        day_pct: if prev > 0.0 { day / prev * 100.0 } else { 0.0 },
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -230,7 +241,13 @@ pub struct MarginSplit {
 pub fn margin_split(rows: &[(String, f64)]) -> MarginSplit {
     let avail = wire::available_margin(rows);
     let used = wire::fund(rows, "Margin Used")
-        .or_else(|| rows.iter().find(|(k, _)| k.to_ascii_lowercase().contains("margin used") || k.to_ascii_lowercase().contains("utilis") || k.to_ascii_lowercase().contains("utiliz")).map(|r| r.1))
+        .or_else(|| {
+            rows.iter()
+                .find(|(k, _)| {
+                    k.to_ascii_lowercase().contains("margin used") || k.to_ascii_lowercase().contains("utilis") || k.to_ascii_lowercase().contains("utiliz")
+                })
+                .map(|r| r.1)
+        })
         .unwrap_or(0.0);
     let total = used.max(0.0) + avail.max(0.0);
     MarginSplit { avail, used, util: if total > 0.0 { (used.max(0.0) / total).clamp(0.0, 1.0) } else { 0.0 } }

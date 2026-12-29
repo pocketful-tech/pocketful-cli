@@ -3,7 +3,7 @@ Install pf (Pocketful CLI) on Windows.
   $env:PF_REPO         GitHub repo (default pocketful-tech/pocketful-cli)
   $env:PF_VERSION      version without the pf-v prefix (default: latest pf-v* release)
   $env:PF_INSTALL_DIR  install directory (default %LOCALAPPDATA%\pf\bin)
-  $env:GITHUB_TOKEN    token for private repos
+  $env:GITHUB_TOKEN    optional; raises the GitHub API rate limit
 #>
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -31,7 +31,7 @@ if ($token) { $headers['Authorization'] = "Bearer $token" }
 if (-not $version) {
   Write-Host "Looking up the latest pf release in $repo ..."
   try { $rels = Invoke-RestMethod -Headers $headers -Uri "$api/releases?per_page=50" }
-  catch { Fail "could not list releases (private repo? set GITHUB_TOKEN): $($_.Exception.Message)" }
+  catch { Fail "could not list releases (rate limited? set GITHUB_TOKEN): $($_.Exception.Message)" }
   $rel = $rels | Where-Object { $_.tag_name -like 'pf-v*' -and -not $_.draft } | Select-Object -First 1
   if (-not $rel) { Fail "no pf-v* release found in $repo" }
   $version = $rel.tag_name.Substring(4)

@@ -402,7 +402,8 @@ impl ChartView {
                 }
                 if let Some(i) = self.bar_at(m.column) {
                     self.cursor = Some(i);
-                    self.cursor_price = if m.row >= l.price.y && m.row < l.price.y + l.price.height { Some(l.scale.price_at_row(m.row - l.price.y)) } else { None };
+                    self.cursor_price =
+                        if m.row >= l.price.y && m.row < l.price.y + l.price.height { Some(l.scale.price_at_row(m.row - l.price.y)) } else { None };
                 }
             }
             _ => return false,
@@ -1046,7 +1047,14 @@ mod tests {
                 let open = prev;
                 prev = close;
                 let range = 25.0 + ((x / 5.0).sin().abs()) * 60.0;
-                Candle { time: t0 + i as i64 * step_ms, open, high: open.max(close) + range, low: open.min(close) - range, close, volume: 1.0e5 + ((x / 4.0).sin().abs()) * 9.0e5 }
+                Candle {
+                    time: t0 + i as i64 * step_ms,
+                    open,
+                    high: open.max(close) + range,
+                    low: open.min(close) - range,
+                    close,
+                    volume: 1.0e5 + ((x / 4.0).sin().abs()) * 9.0e5,
+                }
             })
             .collect()
     }

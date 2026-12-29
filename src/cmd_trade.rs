@@ -123,9 +123,10 @@ pub fn place(app: &mut App, a: OrderArgs, side: i8) -> Result<()> {
         app.out.warn(&format!("{} is under surveillance ({sv})", inst.trading_symbol));
     }
     if let (Some((lo, hi)), Some(p)) = (inst.dpr, t.limit.or(t.stop))
-        && (p < lo || p > hi) {
-            app.out.warn(&format!("price {} is outside today's band {} - {}", m2(p), m2(lo), m2(hi)));
-        }
+        && (p < lo || p > hi)
+    {
+        app.out.warn(&format!("price {} is outside today's band {} - {}", m2(p), m2(lo), m2(hi)));
+    }
     if plan.kind == "amo" {
         app.out.info(&app.out.ec(Style::Yellow, &format!("{ex} is closed: this goes as an after-market order (AMO)")));
     }
@@ -150,9 +151,10 @@ pub fn place(app: &mut App, a: OrderArgs, side: i8) -> Result<()> {
             app.out.info(&app.out.ec(Style::Dim, &parts.join(" · ")));
         }
         if let (Some(m), Some(av)) = (p.margin, p.available)
-            && m > av {
-                app.out.warn(&format!("required margin {} is more than available {}", m2(m), m2(av)));
-            }
+            && m > av
+        {
+            app.out.warn(&format!("required margin {} is more than available {}", m2(m), m2(av)));
+        }
     }
 
     if !app.confirm(&summary, std::slice::from_ref(&plan), Some(value))? {
@@ -228,7 +230,9 @@ pub fn follow(app: &mut App, id: &str) -> Result<()> {
                 if wire::is_terminal(&st) {
                     feed.close();
                     return match state {
-                        "rejected" => Err(Error::other("OrderRejected", if reason.is_empty() { "Order rejected".into() } else { format!("Order rejected: {reason}") })),
+                        "rejected" => {
+                            Err(Error::other("OrderRejected", if reason.is_empty() { "Order rejected".into() } else { format!("Order rejected: {reason}") }))
+                        }
                         "cancelled" => Err(Error::other("OrderCancelled", "Order cancelled")),
                         _ => Ok(()),
                     };
@@ -237,7 +241,10 @@ pub fn follow(app: &mut App, id: &str) -> Result<()> {
         }
         if started.elapsed() > timeout {
             feed.close();
-            app.out.hint(&format!("still {}; follow it with `pf order {id}`", if last_status.is_empty() { "pending".into() } else { wire::status_label(&last_status) }));
+            app.out.hint(&format!(
+                "still {}; follow it with `pf order {id}`",
+                if last_status.is_empty() { "pending".into() } else { wire::status_label(&last_status) }
+            ));
             return Ok(());
         }
     }
@@ -304,7 +311,13 @@ pub fn modify(app: &mut App, a: ModifyArgs) -> Result<()> {
     let row_type = OType::from_wire(&s(row.get("orderType")));
     let price = if a.market { None } else { a.price.or_else(|| Some(num(row.get("price"))).filter(|x| *x > 0.0)) };
     let trigger = a.trigger.or_else(|| Some(num(row.get("triggerPrice"))).filter(|x| *x > 0.0 && matches!(row_type, OType::Stop | OType::StopLimit)));
-    let ot = if a.market { if trigger.is_some() { OType::Stop } else { OType::Market } } else if a.price.is_none() && a.trigger.is_none() { row_type } else { otype(price, trigger) };
+    let ot = if a.market {
+        if trigger.is_some() { OType::Stop } else { OType::Market }
+    } else if a.price.is_none() && a.trigger.is_none() {
+        row_type
+    } else {
+        otype(price, trigger)
+    };
     let mut t = Ticket::new(side, ot, qty);
     t.limit = price.filter(|_| matches!(ot, OType::Limit | OType::StopLimit));
     t.stop = trigger.filter(|_| matches!(ot, OType::Stop | OType::StopLimit));
@@ -600,7 +613,14 @@ fn gtt_create(app: &mut App, c: &str, a: GttArgs) -> Result<()> {
     let what = if t.variant == Variant::GttOco {
         format!("GTT OCO SELL {} {}: target {} / stop {}", money(a.qty, 0), inst.trading_symbol, m2(a.trigger), m2(a.sl_trigger.unwrap_or(0.0)))
     } else {
-        format!("GTT {} {} {} when price hits {} (limit {})", if a.sell { "SELL" } else { "BUY" }, money(a.qty, 0), inst.trading_symbol, m2(a.trigger), m2(t.limit.unwrap_or(0.0)))
+        format!(
+            "GTT {} {} {} when price hits {} (limit {})",
+            if a.sell { "SELL" } else { "BUY" },
+            money(a.qty, 0),
+            inst.trading_symbol,
+            m2(a.trigger),
+            m2(t.limit.unwrap_or(0.0))
+        )
     };
     if !app.confirm(&what, std::slice::from_ref(&plan), Some(t.limit.unwrap_or(0.0) * a.qty))? {
         return Ok(());

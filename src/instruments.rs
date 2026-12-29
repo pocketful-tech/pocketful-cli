@@ -225,11 +225,13 @@ pub fn normalize_expiry(raw: Option<&Value>, fallback: Option<&Value>) -> Option
             let mon = t[digits_end..digits_end + 3].to_ascii_uppercase();
             let yr = &t[digits_end + 3..];
             if let Some(mi) = MONTHS.iter().position(|m| *m == mon)
-                && (yr.len() == 2 || yr.len() == 4) && yr.chars().all(|c| c.is_ascii_digit()) {
-                    let y: i64 = yr.parse().ok()?;
-                    let y = if yr.len() == 2 { 2000 + y } else { y };
-                    return Some(format!("{y:04}-{:02}-{:0>2}", mi + 1, &t[..digits_end]));
-                }
+                && (yr.len() == 2 || yr.len() == 4)
+                && yr.chars().all(|c| c.is_ascii_digit())
+            {
+                let y: i64 = yr.parse().ok()?;
+                let y = if yr.len() == 2 { 2000 + y } else { y };
+                return Some(format!("{y:04}-{:02}-{:0>2}", mi + 1, &t[..digits_end]));
+            }
         }
         if t.len() >= 10 && t.as_bytes()[4] == b'-' && t.as_bytes()[7] == b'-' {
             return Some(t[..10].to_string());
@@ -379,9 +381,10 @@ pub fn parse_symbol(input: &str) -> ParsedSymbol {
         _ => (t, None),
     };
     if let Some((ex, sym)) = body.split_once(':')
-        && let Some(code) = parse_exchange(Some(&Value::String(ex.to_string()))) {
-            return ParsedSymbol { exchange: Some(code), trading_symbol: sym.trim().to_string(), token };
-        }
+        && let Some(code) = parse_exchange(Some(&Value::String(ex.to_string())))
+    {
+        return ParsedSymbol { exchange: Some(code), trading_symbol: sym.trim().to_string(), token };
+    }
     ParsedSymbol { exchange: None, trading_symbol: body.trim().to_string(), token }
 }
 
@@ -460,7 +463,9 @@ mod tests {
 
     #[test]
     fn instrument_roundtrips_through_json() {
-        let r = row(json!({"exchange": 2, "instrumentToken": 45678, "tradingSymbol": "NIFTY26D0124850CE", "symbol": "NIFTY", "strike": 2485000, "lotSize": 75, "expiry": "01DEC26", "dpr": "1 - 2"}));
+        let r = row(
+            json!({"exchange": 2, "instrumentToken": 45678, "tradingSymbol": "NIFTY26D0124850CE", "symbol": "NIFTY", "strike": 2485000, "lotSize": 75, "expiry": "01DEC26", "dpr": "1 - 2"}),
+        );
         let i = normalize(&r, None, false).unwrap();
         let back: Instrument = serde_json::from_value(serde_json::to_value(&i).unwrap()).unwrap();
         assert_eq!(back.id(), i.id());

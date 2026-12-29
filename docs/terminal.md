@@ -18,7 +18,7 @@ Quick help is always one key away: press `?` for the key list of the screen you 
 | --- | --- |
 | Header, left | The `pf` badge and five tabs. The active tab is highlighted. Click a tab, or press `1` to `5` |
 | Header, right | A spinner while data loads; the feed state; your name and client id; a yellow `read-only` badge on read-only profiles; the clock in IST |
-| Feed state | `● live` (green), `● connecting`, `● offline` (red), `○ no feed` (not signed in) |
+| Feed state | `● live` (green), `● live · idle 4m` (connected, but no prices for over 10 seconds: market closed or quiet), `● connecting`, `● offline` (red), `○ no feed` (not signed in) |
 | Body | One screen at a time (below) |
 | Footer | The keys of the current screen, then `/ search`, `? help`, `q quit` |
 | Toasts | Short messages at the bottom right: info, success (`✓`), warning (`!`) and error (`✗`). Up to four at once; they fade after 5 seconds (errors after 9) |
@@ -35,7 +35,7 @@ Dialogs (search, help, order ticket, confirmations, sign-in) open on top of the 
 | `b` / `s` | Buy / sell the selected instrument (opens the order ticket) |
 | `c` | Open the selected instrument in Chart |
 | `o` | Open the selected instrument's option chain |
-| `T` | Theme picker |
+| `t` | Theme picker |
 | `?` | Help for this screen |
 | `q` | Quit |
 | `Ctrl-C` | Quit, from anywhere (even inside a dialog or a text field) |
@@ -220,14 +220,14 @@ With an empty box the list shows your recent searches (this session only, the la
 | --- | --- |
 | Go to Market / Chart / Option chain / Portfolio / Orders | Switch screen |
 | Theme: `<name>` | Set and save a theme |
-| Choose theme... | Open the theme picker (`T`) |
+| Choose theme... | Open the theme picker (`t`) |
 | Reload session | Re-check the saved session and restart the live feed |
 | Sign out | Ask, then forget the saved token (same as `pf logout`). Allowed on read-only profiles |
 | Quit | Leave |
 
 ## Themes
 
-`T` (or the "Choose theme..." command) opens the picker. Moving the highlight previews the theme at once.
+`t` (or the "Choose theme..." command) opens the picker. Moving the highlight previews the theme at once.
 
 | Key | Action |
 | --- | --- |

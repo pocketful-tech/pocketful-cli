@@ -27,7 +27,12 @@ struct Help {
 
 fn key_lines<'a>(t: &crate::tui::theme::Theme, rows: &[(&'a str, &'a str)], key_w: usize) -> Vec<Line<'a>> {
     rows.iter()
-        .map(|(k, a)| Line::from(vec![Span::styled(format!("{k:<key_w$}"), Style::new().fg(t.accent).add_modifier(Modifier::BOLD)), Span::styled((*a).to_string(), Style::new().fg(t.fg))]))
+        .map(|(k, a)| {
+            Line::from(vec![
+                Span::styled(format!("{k:<key_w$}"), Style::new().fg(t.accent).add_modifier(Modifier::BOLD)),
+                Span::styled((*a).to_string(), Style::new().fg(t.fg)),
+            ])
+        })
         .collect()
 }
 

@@ -529,3 +529,43 @@ mod tests {
         assert_eq!(v["oms_order_id"], "X");
     }
 }
+
+#[cfg(test)]
+mod live_probe {
+    /// PF_PROBE=1: does a second subscription mode replace the first for the same token?
+    #[test]
+    #[ignore]
+    fn modes_on_one_token() {
+        use super::*;
+        crate::http::tls_provider_init();
+        let mut app = crate::app::App::new(crate::cli::GlobalArgs {
+            json: false,
+            profile: None,
+            yes: false,
+            dry_run: false,
+            debug: false,
+            quiet: true,
+            no_color: false,
+            timeout: 20,
+        })
+        .unwrap();
+        let client = app.session().unwrap();
+        let tok = app.token().unwrap();
+        let inst = app.resolve(&std::env::var("PF_PROBE").unwrap_or("MCX:CRUDEOIL".into())).unwrap();
+        let mut f = Feed::new(&app.feed_host(), &client, &tok, false);
+        f.connect().unwrap();
+        for (label, modes) in [("marketdata only", vec![FeedMode::MarketData]), ("marketdata then depth", vec![FeedMode::MarketData, FeedMode::SnapQuote])] {
+            for m in &modes {
+                f.subscribe(inst.exchange, inst.token as u32, *m).unwrap();
+            }
+            let mut kinds = std::collections::BTreeMap::new();
+            let end = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < end {
+                if let Some(Frame::Tick(t)) = f.next(Duration::from_millis(200)) {
+                    *kinds.entry(t.kind).or_insert(0) += 1;
+                }
+            }
+            println!("{label}: {kinds:?}");
+        }
+    }
+}

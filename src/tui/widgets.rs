@@ -179,6 +179,7 @@ pub fn test_cx() -> Cx {
         feed: FeedCtl::off(),
         feed_state: FeedState::Off,
         ticks: Default::default(),
+        last_tick: None,
         account: None,
         read_only: false,
         g,

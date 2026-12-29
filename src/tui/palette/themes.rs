@@ -155,7 +155,10 @@ impl Modal for Themes {
 }
 
 /// Sample closes for the preview candles.
-const CLOSES: [f64; 24] = [100.0, 102.0, 101.0, 104.0, 107.0, 105.0, 108.0, 112.0, 110.0, 109.0, 113.0, 116.0, 114.0, 111.0, 113.0, 117.0, 120.0, 118.0, 116.0, 119.0, 123.0, 121.0, 124.0, 127.0];
+const CLOSES: [f64; 24] = [
+    100.0, 102.0, 101.0, 104.0, 107.0, 105.0, 108.0, 112.0, 110.0, 109.0, 113.0, 116.0, 114.0, 111.0, 113.0, 117.0, 120.0, 118.0, 116.0, 119.0, 123.0, 121.0,
+    124.0, 127.0,
+];
 
 /// A tiny sample screen drawn in the given theme's own colours.
 fn draw_preview(f: &mut Frame, area: Rect, th: &Theme) {
@@ -172,7 +175,8 @@ fn draw_preview(f: &mut Frame, area: Rect, th: &Theme) {
     }
     let candle_h = inner.height.saturating_sub(6).max(3);
     let [head, candles, _, rows, chips] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(candle_h), Constraint::Length(1), Constraint::Length(3), Constraint::Length(1)]).areas(inner);
+        Layout::vertical([Constraint::Length(1), Constraint::Length(candle_h), Constraint::Length(1), Constraint::Length(3), Constraint::Length(1)])
+            .areas(inner);
 
     let up = Style::new().fg(th.up);
     f.render_widget(

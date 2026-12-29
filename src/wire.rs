@@ -58,11 +58,7 @@ pub fn product_to_wire(product: &str, ex: &str) -> Result<&'static str, String> 
 
 /// Convert target: MIS -> CNC on cash exchanges else NRML; anything else -> MIS.
 pub fn convert_target(product: &str, ex: &str) -> &'static str {
-    if product.eq_ignore_ascii_case("MIS") {
-        if is_equity(ex) { "CNC" } else { "NRML" }
-    } else {
-        "MIS"
-    }
+    if product.eq_ignore_ascii_case("MIS") { if is_equity(ex) { "CNC" } else { "NRML" } } else { "MIS" }
 }
 
 pub fn margin_product_code(p: &str) -> &'static str {
@@ -512,7 +508,8 @@ mod tests {
         assert_eq!(position_mtm(&p, 110.0), 100.0);
         assert_eq!(position_avg(&p), 100.0);
         let h = holding_from_row(&row(json!({"instrumentDetails": {"exchange": "NSE", "instrumentToken": 2885, "tradingSymbol": "RELIANCE-EQ"},
-            "quantity": 10, "pledgeQuantity": 0, "usedQuantity": 0, "actualBuyAvg": 100, "ltp": 120, "previousClose": 110}))).unwrap();
+            "quantity": 10, "pledgeQuantity": 0, "usedQuantity": 0, "actualBuyAvg": 100, "ltp": 120, "previousClose": 110})))
+        .unwrap();
         assert_eq!(h.invested, 1000.0);
         assert_eq!(h.pnl, 200.0);
         assert_eq!(h.day_pnl, 100.0);

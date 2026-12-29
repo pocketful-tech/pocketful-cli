@@ -180,11 +180,10 @@ pub fn render(f: &mut Frame, area: Rect, cx: &Cx, inst: Option<&Instrument>, his
         push("UCkt", uc.map(|x| price(x, inst.tick_size)), t.up());
     }
     lines.extend(grid(t, &items, inner.width));
-    if !idx
-        && let Some(l) = pressure(t, tk, inner.width) {
-            lines.push(Line::raw(""));
-            lines.push(l);
-        }
+    if !idx && let Some(l) = pressure(t, tk, inner.width) {
+        lines.push(Line::raw(""));
+        lines.push(l);
+    }
     if let Some(l) = range52(t, tk, inst, inner.width) {
         lines.push(l);
     }
@@ -202,7 +201,10 @@ pub fn render(f: &mut Frame, area: Rect, cx: &Cx, inst: Option<&Instrument>, his
             let (mn, mx) = data.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
             let span = (mx - mn).max(f64::EPSILON);
             let bars: Vec<u64> = data.iter().map(|v| if (mx - mn).abs() < f64::EPSILON { 50 } else { ((v - mn) / span * 100.0).round() as u64 + 1 }).collect();
-            f.render_widget(Paragraph::new(Line::from(vec![Span::styled("Ticks ", t.muted()), Span::styled(format!("{} .. {}", money(mn), money(mx)), t.faint())])), label);
+            f.render_widget(
+                Paragraph::new(Line::from(vec![Span::styled("Ticks ", t.muted()), Span::styled(format!("{} .. {}", money(mn), money(mx)), t.faint())])),
+                label,
+            );
             let up = data.last() >= data.first();
             f.render_widget(Sparkline::default().data(bars).max(101).style(Style::new().fg(if up { t.up } else { t.down })), graph);
         } else {

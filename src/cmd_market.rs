@@ -153,28 +153,56 @@ pub fn quote(app: &mut App, symbols: &[String]) -> Result<()> {
         let p = |v: Option<f64>| v.filter(|x| *x != 0.0).map(|x| price(x, i.tick_size)).unwrap_or_default();
         let pair = |a: Option<f64>, b: Option<f64>, sep: &str| {
             let (x, y) = (p(a), p(b));
-            if x.is_empty() && y.is_empty() { String::new() } else { format!("{}{sep}{}", if x.is_empty() { "-".into() } else { x }, if y.is_empty() { "-".into() } else { y }) }
+            if x.is_empty() && y.is_empty() {
+                String::new()
+            } else {
+                format!("{}{sep}{}", if x.is_empty() { "-".into() } else { x }, if y.is_empty() { "-".into() } else { y })
+            }
         };
         app.out.kv(&[
             ("Symbol", format!("{}  {}", i.id(), app.out.c(Style::Dim, &i.label()))),
-            ("LTP", format!("{}  {}", p(t.ltp), app.out.signed(t.change.unwrap_or(0.0), &format!("{} ({})", crate::out::signed_money(t.change.unwrap_or(0.0)), pct(chg_pct(t)))))),
+            (
+                "LTP",
+                format!(
+                    "{}  {}",
+                    p(t.ltp),
+                    app.out.signed(t.change.unwrap_or(0.0), &format!("{} ({})", crate::out::signed_money(t.change.unwrap_or(0.0)), pct(chg_pct(t))))
+                ),
+            ),
             ("Open / High", pair(t.open, t.high, " / ")),
             ("Low / Close", pair(t.low, t.prev_close, " / ")),
             ("Bid / Ask", pair(t.bid, t.ask, " / ")),
             ("Volume", t.volume.filter(|v| *v > 0).map(|v| money(f64::from(v), 0)).unwrap_or_default()),
             ("Avg price", p(t.avg_price)),
-            ("Buy / Sell qty", match (t.total_buy_qty, t.total_sell_qty) {
-                (Some(b), Some(s)) if b != 0.0 || s != 0.0 => format!("{} / {}", money(b, 0), money(s, 0)),
-                _ => String::new(),
-            }),
-            ("OI", t.oi.filter(|x| *x > 0.0).map(|v| format!("{} ({})", money(v, 0), crate::out::signed_money(t.oi_change.unwrap_or(0.0)).trim_end_matches(".00"))).unwrap_or_default()),
+            (
+                "Buy / Sell qty",
+                match (t.total_buy_qty, t.total_sell_qty) {
+                    (Some(b), Some(s)) if b != 0.0 || s != 0.0 => format!("{} / {}", money(b, 0), money(s, 0)),
+                    _ => String::new(),
+                },
+            ),
+            (
+                "OI",
+                t.oi.filter(|x| *x > 0.0)
+                    .map(|v| format!("{} ({})", money(v, 0), crate::out::signed_money(t.oi_change.unwrap_or(0.0)).trim_end_matches(".00")))
+                    .unwrap_or_default(),
+            ),
             ("52w high / low", pair(t.high52, t.low52, " / ")),
             ("Circuit", pair(t.lower_circuit, t.upper_circuit, " - ")),
             ("Time", ist_datetime(t.time)),
         ]);
         return Ok(());
     }
-    let mut tb = Table::new(vec![col("SYMBOL").p(9), rcol("LTP").p(9), rcol("CHG%").p(8), rcol("OPEN").p(3), rcol("HIGH").p(4), rcol("LOW").p(4), rcol("CLOSE").p(3), rcol("VOLUME").p(6)]);
+    let mut tb = Table::new(vec![
+        col("SYMBOL").p(9),
+        rcol("LTP").p(9),
+        rcol("CHG%").p(8),
+        rcol("OPEN").p(3),
+        rcol("HIGH").p(4),
+        rcol("LOW").p(4),
+        rcol("CLOSE").p(3),
+        rcol("VOLUME").p(6),
+    ]);
     for (i, t) in &ticks {
         match t {
             Some(t) => tb.push(vec![
@@ -342,7 +370,8 @@ pub fn aggregate(daily: &[Candle], kind: char) -> Vec<Candle> {
 }
 
 pub fn history(app: &mut App, a: HistoryArgs) -> Result<()> {
-    let spec = spec_of(a.interval.trim()).ok_or_else(|| Error::usage_hint(format!("Unknown interval '{}'", a.interval), "1m 3m 5m 15m 30m 1h 2h 4h 1d 1w 1M"))?;
+    let spec =
+        spec_of(a.interval.trim()).ok_or_else(|| Error::usage_hint(format!("Unknown interval '{}'", a.interval), "1m 3m 5m 15m 30m 1h 2h 4h 1d 1w 1M"))?;
     let now = util::now_ms();
     let to = match &a.to {
         Some(t) => util::parse_time(t, now).ok_or_else(|| Error::usage(format!("Bad --to '{t}'")))?,
@@ -400,8 +429,9 @@ pub fn history(app: &mut App, a: HistoryArgs) -> Result<()> {
             "open": c.open, "high": c.high, "low": c.low, "close": c.close, "volume": c.volume})).collect::<Vec<_>>()}));
         return Ok(());
     }
-    let mut t = Table::new(vec![col("TIME").p(9), rcol("OPEN").p(6), rcol("HIGH").p(7), rcol("LOW").p(7), rcol("CLOSE").p(9), rcol("CHG%").p(5), rcol("VOLUME").p(4)])
-        .empty("No candles in this range (market holiday, or before the listing date).");
+    let mut t =
+        Table::new(vec![col("TIME").p(9), rcol("OPEN").p(6), rcol("HIGH").p(7), rcol("LOW").p(7), rcol("CLOSE").p(9), rcol("CHG%").p(5), rcol("VOLUME").p(4)])
+            .empty("No candles in this range (market holiday, or before the listing date).");
     let mut prev: Option<f64> = None;
     for c in &candles {
         let ch = prev.map(|p| if p > 0.0 { (c.close - p) / p * 100.0 } else { 0.0 });
@@ -616,7 +646,8 @@ pub fn chain(app: &mut App, a: ChainArgs) -> Result<()> {
             );
             let body = t.render(app.out.width, app.out.color);
             if a.watch {
-                app.out.print(&format!("\x1b[H\x1b[2J{head}\n{body}\n{}", app.out.c(Style::Dim, &format!("live {} · Ctrl+C to stop", ist_time(util::now_ms())))));
+                app.out
+                    .print(&format!("\x1b[H\x1b[2J{head}\n{body}\n{}", app.out.c(Style::Dim, &format!("live {} · Ctrl+C to stop", ist_time(util::now_ms())))));
             } else {
                 app.out.print(&head);
                 app.out.print(&body);
@@ -681,7 +712,16 @@ pub fn market(app: &mut App) -> Result<()> {
         let st = e["status"].as_str().unwrap_or("");
         t.push(vec![
             e["exchange"].as_str().unwrap_or("").into(),
-            styled(st, Some(if st == "open" { Style::Green } else if st == "holiday" { Style::Red } else { Style::Yellow })),
+            styled(
+                st,
+                Some(if st == "open" {
+                    Style::Green
+                } else if st == "holiday" {
+                    Style::Red
+                } else {
+                    Style::Yellow
+                }),
+            ),
             format!("{} - {}", e["open"].as_str().unwrap_or(""), e["close"].as_str().unwrap_or("")).into(),
             format!("{} - {}", e["amoStart"].as_str().unwrap_or(""), e["amoEnd"].as_str().unwrap_or("")).into(),
         ]);
@@ -712,20 +752,38 @@ pub fn watch(app: &mut App, a: WatchArgs) -> Result<()> {
         if let Some(Frame::Tick(t)) = feed.next(Duration::from_millis(250)) {
             let key = (t.exchange, t.token);
             if (app.g.json || !tty)
-                && let Some(i) = names.get(&key) {
-                    let mut v = serde_json::to_value(&t)?;
-                    v["symbol"] = json!(i.id());
-                    if app.g.json {
-                        app.out.line(&v);
-                    } else {
-                        app.out.print(&format!("{} {} {} {}", ist_time(t.time.max(util::now_ms() - 1)), i.id(), t.ltp.map(m2).unwrap_or_default(), pct(chg_pct(&t))));
-                    }
+                && let Some(i) = names.get(&key)
+            {
+                let mut v = serde_json::to_value(&t)?;
+                v["symbol"] = json!(i.id());
+                if app.g.json {
+                    app.out.line(&v);
+                } else {
+                    app.out.print(&format!(
+                        "{} {} {} {}",
+                        ist_time(t.time.max(util::now_ms() - 1)),
+                        i.id(),
+                        t.ltp.map(m2).unwrap_or_default(),
+                        pct(chg_pct(&t))
+                    ));
                 }
+            }
             last.insert(key, t);
         }
         if tty && drawn.elapsed() >= Duration::from_millis(300) {
             drawn = Instant::now();
-            let mut tb = Table::new(vec![col("SYMBOL").p(9), rcol("LTP").p(9), rcol("CHG").p(6), rcol("CHG%").p(8), rcol("VOLUME").p(5), rcol("BID").p(3), rcol("ASK").p(3), rcol("HIGH").p(4), rcol("LOW").p(4), rcol("TIME").p(2)]);
+            let mut tb = Table::new(vec![
+                col("SYMBOL").p(9),
+                rcol("LTP").p(9),
+                rcol("CHG").p(6),
+                rcol("CHG%").p(8),
+                rcol("VOLUME").p(5),
+                rcol("BID").p(3),
+                rcol("ASK").p(3),
+                rcol("HIGH").p(4),
+                rcol("LOW").p(4),
+                rcol("TIME").p(2),
+            ]);
             for i in &insts {
                 match last.get(&(i.exchange, i.token as u32)) {
                     Some(t) => tb.push(vec![
@@ -792,7 +850,12 @@ pub fn stream(app: &mut App, cmd: StreamCmd) -> Result<()> {
                         let (row, is_order) = crate::wire::parse_order_frame(&v);
                         if is_order { crate::cmd_account::order_json(&row) } else { Value::Object(row) }
                     } else {
-                        v.get("tlOrderUpdatePacket").cloned().unwrap_or(v).as_object().map(|o| Value::Object(crate::wire::camelize_row(o))).unwrap_or(Value::Null)
+                        v.get("tlOrderUpdatePacket")
+                            .cloned()
+                            .unwrap_or(v)
+                            .as_object()
+                            .map(|o| Value::Object(crate::wire::camelize_row(o)))
+                            .unwrap_or(Value::Null)
                     };
                     app.out.line(&json!({"channel": ch, "time": util::now_ms(), "data": data}));
                 }
@@ -887,8 +950,15 @@ pub fn watchlist(app: &mut App, cmd: WatchlistCmd) -> Result<()> {
         WatchlistCmd::List => {
             let lists = watchlists(app)?;
             if app.g.json {
-                app.out.json(&lists.iter().map(|w| json!({"id": w.id, "name": w.name, "count": w.stocks.len(),
-                    "symbols": w.stocks.iter().map(|(_, i)| i.id()).collect::<Vec<_>>()})).collect::<Vec<_>>());
+                app.out.json(
+                    &lists
+                        .iter()
+                        .map(|w| {
+                            json!({"id": w.id, "name": w.name, "count": w.stocks.len(),
+                    "symbols": w.stocks.iter().map(|(_, i)| i.id()).collect::<Vec<_>>()})
+                        })
+                        .collect::<Vec<_>>(),
+                );
                 return Ok(());
             }
             let mut t = Table::new(vec![col("NAME").p(9), rcol("ITEMS").p(8), col("ID").p(3)]).empty("No watchlists.");
@@ -976,7 +1046,9 @@ pub fn watchlist(app: &mut App, cmd: WatchlistCmd) -> Result<()> {
             for sym in &symbols {
                 let up = sym.to_ascii_uppercase();
                 let hit = w.stocks.iter().find(|(_, i)| {
-                    i.id().eq_ignore_ascii_case(&up) || i.trading_symbol.eq_ignore_ascii_case(&up) || i.trading_symbol.to_ascii_uppercase().trim_end_matches("-EQ") == up
+                    i.id().eq_ignore_ascii_case(&up)
+                        || i.trading_symbol.eq_ignore_ascii_case(&up)
+                        || i.trading_symbol.to_ascii_uppercase().trim_end_matches("-EQ") == up
                 });
                 match hit {
                     Some((sid, _)) => ids.push(sid.clone()),

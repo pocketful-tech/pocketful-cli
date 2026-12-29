@@ -80,7 +80,7 @@ pub(crate) fn all_commands() -> Vec<Command> {
     for t in Theme::all() {
         v.push(Command { label: format!("Theme: {}", t.name), hint: String::new(), cmd: Cmd::Theme(t.name) });
     }
-    v.push(Command { label: "Choose theme...".into(), hint: "T".into(), cmd: Cmd::ThemePicker });
+    v.push(Command { label: "Choose theme...".into(), hint: "t".into(), cmd: Cmd::ThemePicker });
     v.push(Command { label: "Reload session".into(), hint: String::new(), cmd: Cmd::Reload });
     v.push(Command { label: "Sign out".into(), hint: String::new(), cmd: Cmd::SignOut });
     v.push(Command { label: "Quit".into(), hint: "q".into(), cmd: Cmd::Quit });
@@ -525,7 +525,10 @@ fn row_line(row: &Row, t: &Theme, width: usize, selected: bool) -> Line<'static>
             // Columns: mark 1, badge 6, exchange 6, name (flex), expiry 11, lot 7.
             let flex = width.saturating_sub(1 + 6 + 6 + 11 + 7).max(8);
             let label = i.label();
-            let has_name = (i.kind() == "stock" || i.is_index) && !i.name.is_empty() && !i.name.eq_ignore_ascii_case(&label) && !i.name.chars().all(|c| c.is_ascii_digit());
+            let has_name = (i.kind() == "stock" || i.is_index)
+                && !i.name.is_empty()
+                && !i.name.eq_ignore_ascii_case(&label)
+                && !i.name.chars().all(|c| c.is_ascii_digit());
             let label_t = truncate(&label, flex);
             let name_room = flex.saturating_sub(label_t.chars().count() + 2);
             let name_t = if has_name && name_room >= 4 { format!("  {}", truncate(&i.name, name_room)) } else { String::new() };
@@ -650,17 +653,26 @@ mod tests {
     }
 
     fn fixtures() -> Vec<Instrument> {
-        let mut nifty = inst(json!({"exchange": "NSE", "token": 26000, "tradingSymbol": "Nifty 50", "symbol": "NIFTY", "company": "Nifty 50", "segment": "indices"}));
+        let mut nifty =
+            inst(json!({"exchange": "NSE", "token": 26000, "tradingSymbol": "Nifty 50", "symbol": "NIFTY", "company": "Nifty 50", "segment": "indices"}));
         nifty.is_index = true;
         nifty.exchange_name = "NSE_INDICES".into();
-        let rel = inst(json!({"exchange": "NSE", "token": 2885, "tradingSymbol": "RELIANCE-EQ", "symbol": "RELIANCE", "company": "Reliance Industries Ltd", "boardLotQuantity": 1, "tickSize": 0.05}));
-        let fut = inst(json!({"exchange": "NFO", "token": 51714, "tradingSymbol": "NIFTY26DECFUT", "symbol": "NIFTY", "boardLotQuantity": 75, "tickSize": 0.05, "expiry": "30DEC26"}));
-        let ce = inst(json!({"exchange": "NFO", "token": 45678, "tradingSymbol": "NIFTY26D0124850CE", "symbol": "NIFTY", "strike": 2485000, "boardLotQuantity": 75, "tickSize": 0.05, "expiry": "01DEC26"}));
+        let rel = inst(
+            json!({"exchange": "NSE", "token": 2885, "tradingSymbol": "RELIANCE-EQ", "symbol": "RELIANCE", "company": "Reliance Industries Ltd", "boardLotQuantity": 1, "tickSize": 0.05}),
+        );
+        let fut = inst(
+            json!({"exchange": "NFO", "token": 51714, "tradingSymbol": "NIFTY26DECFUT", "symbol": "NIFTY", "boardLotQuantity": 75, "tickSize": 0.05, "expiry": "30DEC26"}),
+        );
+        let ce = inst(
+            json!({"exchange": "NFO", "token": 45678, "tradingSymbol": "NIFTY26D0124850CE", "symbol": "NIFTY", "strike": 2485000, "boardLotQuantity": 75, "tickSize": 0.05, "expiry": "01DEC26"}),
+        );
         let mut pe = ce.clone();
         pe.token = 45679;
         pe.trading_symbol = "NIFTY26D0124850PE".into();
         pe.option_type = Some("PE".into());
-        let mut mcx = inst(json!({"exchange": "MCX", "token": 99, "tradingSymbol": "CRUDEOIL26DECFUT", "symbol": "CRUDEOIL", "boardLotQuantity": 100, "tickSize": 1.0, "expiry": "18DEC26"}));
+        let mut mcx = inst(
+            json!({"exchange": "MCX", "token": 99, "tradingSymbol": "CRUDEOIL26DECFUT", "symbol": "CRUDEOIL", "boardLotQuantity": 100, "tickSize": 1.0, "expiry": "18DEC26"}),
+        );
         mcx.exchange_name = "MCX".into();
         let mut etf = rel.clone();
         etf.token = 7;

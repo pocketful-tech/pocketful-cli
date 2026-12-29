@@ -102,7 +102,7 @@ jobs:
         shell: bash
         run: |
           python3 -m pip install --user ziglang==0.13.0
-          cargo install cargo-zigbuild --locked --version 0.19.8
+          cargo install cargo-zigbuild --locked --version 0.25.1
           echo "$(python3 -c 'import ziglang,os;print(os.path.dirname(ziglang.__file__))')" >> "$GITHUB_PATH"
 
       - name: Test

@@ -6,7 +6,6 @@
 //! for the selected leg (b / s / c from the shell act on the same leg).
 #![allow(clippy::collapsible_if, clippy::large_enum_variant)]
 
-
 use crate::app::App;
 use crate::cmd_market::{Expiry, Leg, StrikeRow, parse_chain};
 use crate::error::{Error, Result};
@@ -49,7 +48,8 @@ fn fetch(app: &mut App, target: Target) -> Result<ChainData> {
             let p = instruments::parse_symbol(&name);
             if p.exchange.map(|e| e.0) == Some(instruments::MCX) {
                 let sym = p.trading_symbol.to_ascii_uppercase();
-                let mut futs: Vec<Instrument> = app.search(&sym, "MCX")?.into_iter().filter(|i| i.kind() == "future" && i.symbol.eq_ignore_ascii_case(&sym)).collect();
+                let mut futs: Vec<Instrument> =
+                    app.search(&sym, "MCX")?.into_iter().filter(|i| i.kind() == "future" && i.symbol.eq_ignore_ascii_case(&sym)).collect();
                 futs.sort_by(|x, y| x.expiry.cmp(&y.expiry));
                 let f = futs.into_iter().next().ok_or_else(|| Error::not_found(format!("No MCX future for {sym}")))?;
                 app.scrip_info(f.exchange, f.token, false).unwrap_or(f)
@@ -562,7 +562,15 @@ impl ChainView {
         let mut out: Vec<Span<'static>> = vec![];
         let order: Vec<Col> = if side == Side::Call { cols.to_vec() } else { cols.iter().rev().copied().collect() };
         let tick: Option<&Tick> = leg.and_then(|l| cx.tick_of(&l.inst));
-        let signed = |v: f64, base: Style| base.fg(if v > 0.0 { t.up } else if v < 0.0 { t.down } else { t.muted });
+        let signed = |v: f64, base: Style| {
+            base.fg(if v > 0.0 {
+                t.up
+            } else if v < 0.0 {
+                t.down
+            } else {
+                t.muted
+            })
+        };
         for (n, c) in order.iter().enumerate() {
             let w = if *c == Col::Bar { bar_w } else { c.width() };
             let mut base = t.base();
@@ -711,13 +719,32 @@ impl ChainView {
                     let itm_put = spot > 0.0 && r.strike > spot;
                     let is_atm = atm == Some(*i);
                     let mut spans: Vec<Span<'static>> = vec![Span::raw(pad_s.clone())];
-                    spans.extend(self.cell_spans(cx, r.call.as_ref(), Side::Call, &cols, bar_w, itm_call.then_some(t.surface2), max_oi, is_sel && self.side == Side::Call));
-                    let mut ks = if is_atm { Style::new().fg(t.on_accent).bg(t.accent).add_modifier(Modifier::BOLD) } else { Style::new().fg(t.fg).bg(t.surface) };
+                    spans.extend(self.cell_spans(
+                        cx,
+                        r.call.as_ref(),
+                        Side::Call,
+                        &cols,
+                        bar_w,
+                        itm_call.then_some(t.surface2),
+                        max_oi,
+                        is_sel && self.side == Side::Call,
+                    ));
+                    let mut ks =
+                        if is_atm { Style::new().fg(t.on_accent).bg(t.accent).add_modifier(Modifier::BOLD) } else { Style::new().fg(t.fg).bg(t.surface) };
                     if is_sel && !is_atm {
                         ks = ks.add_modifier(Modifier::BOLD).fg(t.accent);
                     }
                     spans.push(Span::styled(format!(" {:^w$} ", strike_text(r.strike), w = STRIKE_W), ks));
-                    spans.extend(self.cell_spans(cx, r.put.as_ref(), Side::Put, &cols, bar_w, itm_put.then_some(t.surface2), max_oi, is_sel && self.side == Side::Put));
+                    spans.extend(self.cell_spans(
+                        cx,
+                        r.put.as_ref(),
+                        Side::Put,
+                        &cols,
+                        bar_w,
+                        itm_put.then_some(t.surface2),
+                        max_oi,
+                        is_sel && self.side == Side::Put,
+                    ));
                     lines.push(Line::from(spans));
                     hits.push((ry, *i));
                 }
@@ -729,10 +756,16 @@ impl ChainView {
         let more_dn = self.top + shown < rows_all.len();
         if body.height > 0 && inner.width > 4 {
             if self.top > 0 {
-                f.render_widget(Paragraph::new(Span::styled("▲", t.faint())).alignment(Alignment::Right), Rect { x: inner.x, y: body.y, width: inner.width, height: 1 });
+                f.render_widget(
+                    Paragraph::new(Span::styled("▲", t.faint())).alignment(Alignment::Right),
+                    Rect { x: inner.x, y: body.y, width: inner.width, height: 1 },
+                );
             }
             if more_dn {
-                f.render_widget(Paragraph::new(Span::styled("▼", t.faint())).alignment(Alignment::Right), Rect { x: inner.x, y: body.y + body.height - 1, width: inner.width, height: 1 });
+                f.render_widget(
+                    Paragraph::new(Span::styled("▼", t.faint())).alignment(Alignment::Right),
+                    Rect { x: inner.x, y: body.y + body.height - 1, width: inner.width, height: 1 },
+                );
             }
         }
     }
@@ -764,10 +797,9 @@ impl ChainView {
             KeyCode::Backspace => {
                 text.pop();
             }
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL)
-                && text.chars().count() < 30 => {
-                    text.push(c);
-                }
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) && text.chars().count() < 30 => {
+                text.push(c);
+            }
             _ => {}
         }
         true
@@ -945,7 +977,17 @@ impl View for ChainView {
         if self.input.is_some() {
             return vec![("Enter", "load"), ("Esc", "cancel")];
         }
-        vec![("↑↓", "strike"), ("←→", "call/put"), ("[ ]", "expiry"), ("g", "greeks"), ("u", "underlying"), ("a", "ATM"), ("Enter", "buy"), ("s", "sell"), ("c", "chart")]
+        vec![
+            ("↑↓", "strike"),
+            ("←→", "call/put"),
+            ("[ ]", "expiry"),
+            ("g", "greeks"),
+            ("u", "underlying"),
+            ("a", "ATM"),
+            ("Enter", "buy"),
+            ("s", "sell"),
+            ("c", "chart"),
+        ]
     }
 
     fn render(&mut self, f: &mut Frame, area: Rect, cx: &Cx) {
@@ -981,7 +1023,8 @@ impl View for ChainView {
                 let compact = area.height < 22;
                 let hh = if compact { 3 } else { 4 };
                 let show_tabs = area.height >= 12;
-                let [head, tabs, table] = Layout::vertical([Constraint::Length(hh), Constraint::Length(if show_tabs { 3 } else { 0 }), Constraint::Min(3)]).areas(area);
+                let [head, tabs, table] =
+                    Layout::vertical([Constraint::Length(hh), Constraint::Length(if show_tabs { 3 } else { 0 }), Constraint::Min(3)]).areas(area);
                 let hb = widgets::panel(t, "Chain", false);
                 let hi = hb.inner(head);
                 f.render_widget(hb, head);
@@ -1041,13 +1084,22 @@ mod tests {
         let mut strikes = vec![];
         for n in 0..30u64 {
             let k = 23_300.0 + 50.0 * n as f64;
-            let mk = |side: &str, base: u64| Leg { inst: inst(instruments::NFO, base + n, &format!("NIFTY26DEC{}{side}", k as u64), Some(k), Some(side)), close: ((24_000.0 - k).abs() * 0.4 + 20.0).max(1.0) };
+            let mk = |side: &str, base: u64| Leg {
+                inst: inst(instruments::NFO, base + n, &format!("NIFTY26DEC{}{side}", k as u64), Some(k), Some(side)),
+                close: ((24_000.0 - k).abs() * 0.4 + 20.0).max(1.0),
+            };
             strikes.push(StrikeRow { strike: k, call: Some(mk("CE", 1000)), put: Some(mk("PE", 2000)) });
         }
         let exp = |d: &str| Expiry { label: d.into(), date: d.into(), strikes: vec![] };
         let mut e0 = exp("2026-12-03");
         e0.strikes = strikes;
-        ChainData { label: "Nifty 50".into(), spot_inst: inst(instruments::NSE, 26000, "Nifty 50", None, None), spot: 24_020.35, expiries: vec![e0, exp("2026-12-10"), exp("2026-12-31")], lot: 75 }
+        ChainData {
+            label: "Nifty 50".into(),
+            spot_inst: inst(instruments::NSE, 26000, "Nifty 50", None, None),
+            spot: 24_020.35,
+            expiries: vec![e0, exp("2026-12-10"), exp("2026-12-31")],
+            lot: 75,
+        }
     }
 
     fn ready_view(cx: &mut Cx) -> ChainView {
@@ -1077,7 +1129,18 @@ mod tests {
                 );
             }
         }
-        cx.ticks.insert((instruments::NSE, 26000), Tick { kind: "compact", exchange: instruments::NSE, token: 26000, ltp: Some(24_020.35), change: Some(45.2), prev_close: Some(23_975.15), ..Default::default() });
+        cx.ticks.insert(
+            (instruments::NSE, 26000),
+            Tick {
+                kind: "compact",
+                exchange: instruments::NSE,
+                token: 26000,
+                ltp: Some(24_020.35),
+                change: Some(45.2),
+                prev_close: Some(23_975.15),
+                ..Default::default()
+            },
+        );
         v.data = Some(d);
         v.state = State::Ready;
         v.row = 14;

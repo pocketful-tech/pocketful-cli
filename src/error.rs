@@ -94,9 +94,7 @@ impl Error {
     pub fn hint(&self) -> Option<String> {
         match self {
             Error::Usage { hint, .. } | Error::Other { hint, .. } => hint.clone(),
-            Error::Session { profile, .. } => {
-                Some(if profile == "default" { "run `pf login`".into() } else { format!("run `pf login --profile {profile}`") })
-            }
+            Error::Session { profile, .. } => Some(if profile == "default" { "run `pf login`".into() } else { format!("run `pf login --profile {profile}`") }),
             Error::Api { .. } if self.session_expired() => Some("run `pf login`".into()),
             Error::Api { code: Some(c), .. } if c == "49007" => Some("no Pocketful account for this id".into()),
             Error::Api { code: Some(c), .. } if c == "49001" => Some("account blocked: `pf login --unblock`".into()),

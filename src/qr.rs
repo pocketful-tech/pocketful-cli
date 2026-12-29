@@ -67,7 +67,13 @@ fn decode_png(bytes: &[u8]) -> Option<(usize, usize, Vec<bool>)> {
         for x in 0..w {
             let p = &buf[y * stride + x * ch..y * stride + x * ch + ch];
             let lum = if ch >= 3 { (u32::from(p[0]) * 3 + u32::from(p[1]) * 6 + u32::from(p[2])) / 10 } else { u32::from(p[0]) };
-            let alpha = if ch == 2 { p[1] } else if ch == 4 { p[3] } else { 255 };
+            let alpha = if ch == 2 {
+                p[1]
+            } else if ch == 4 {
+                p[3]
+            } else {
+                255
+            };
             dark[y * w + x] = alpha > 127 && lum < 128;
         }
     }

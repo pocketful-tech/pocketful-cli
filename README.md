@@ -1,155 +1,184 @@
-# pf: Pocketful from the terminal
+<div align="center">
 
-A single small binary (a few MB, no runtime) for Pocketful. It is a command-line client **and** a full-screen trading terminal: login, portfolio, orders, GTT, option chains, charts, history and live streams.
+# Pocketful CLI
 
-```
-pf login                       # password + MPIN (or --qr, --otp)
+**Trade and track markets from your terminal.** A command-line client and a full-screen trading terminal for [Pocketful](https://www.pocketful.in), in one small binary called `pf`.
+
+[![Release](https://img.shields.io/github/v/release/pocketful-tech/pocketful-cli?filter=pf-v*&label=release&color=5266EB)](https://github.com/pocketful-tech/pocketful-cli/releases)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-5266EB)
+![Rust](https://img.shields.io/badge/built%20with-Rust-000000?logo=rust)
+![TLS](https://img.shields.io/badge/TLS-rustls-26A69A)
+
+<img src="docs/assets/banner.svg" alt="Pocketful CLI: a candlestick chart, a watchlist and the pf prompt in a terminal window" width="100%">
+
+</div>
+
+```sh
+pf login --read-only           # sign in without the power to trade
 pf                             # full-screen terminal: market, chart, option chain, portfolio, orders
-pf summary                     # funds, holdings, positions, working orders
-pf buy RELIANCE 10             # market CNC; shows LTP, margin, charges, then asks
-pf sell INFY 5 -p 1890 --mis   # limit intraday
-pf chain NIFTY --greeks        # option chain with live IV / delta / OI
-pf watch NIFTY BANKNIFTY RELIANCE
+pf buy RELIANCE 10 --dry-run   # see the exact request, send nothing
 ```
 
-![The pf terminal: Market, Chart, Option chain and Portfolio](docs/assets/screens-1.png)
+## Screenshots
 
-## Documentation
+![The terminal: Market, Chart, Option chain and Portfolio](docs/assets/screens-1.png)
 
-| Guide | What is in it |
+<details>
+<summary>More: orders, order ticket, search, help and themes</summary>
+
+| Orders, order ticket and search | Help and theme picker |
 | --- | --- |
-| [Getting started](docs/getting-started.md) | Install, sign in (password + MPIN, OTP, QR, headless, read-only), first commands |
-| [Terminal guide](docs/terminal.md) | The full-screen terminal: every screen and key, order ticket, search, themes, mouse |
-| [CLI reference](docs/cli-reference.md) | Every command and flag, symbol syntax, intervals |
-| [Orders and safety](docs/orders-and-safety.md) | The write gate, `--dry-run`, `--yes`, `confirm-above`, read-only, AMO, pre-trade checks |
-| [Scripting](docs/scripting.md) | `--json`, exit codes, NDJSON, CSV, jq and PowerShell examples, environment variables, AI agents |
-| [Configuration](docs/configuration.md) | Config folder, profiles, settings, token storage, cache, themes |
-| [Troubleshooting](docs/troubleshooting.md) | Session errors, read-only refusals, unknown outcomes, colours and fonts, Windows and Linux notes |
-| [Releasing](docs/releasing.md) | One-click release, installers, local builds (maintainers) |
-| [SKILL.md](SKILL.md) | Short guide for AI agents that call `pf` |
+| ![Orders, order ticket and search](docs/assets/screens-2.png) | ![Help and theme picker](docs/assets/screens-3.png) |
+
+</details>
+
+## Features
+
+| | |
+| --- | --- |
+| **Full-screen terminal** | Market, Chart, Option chain, Portfolio and Orders, built on [ratatui](https://ratatui.rs). Keyboard and mouse. Six themes. |
+| **Live data** | WebSocket market feed. Prices tick in place, the chart's last candle moves, and option chains show live IV and delta. The header shows whether the feed is live, idle or down. |
+| **Safe orders** | Every write passes one gate: read-only profiles, `--dry-run`, a `Send? [y/N]` prompt that defaults to No, and no automatic retries. |
+| **Built for scripts** | `--json` on every command, NDJSON for live streams, CSV for history, stable exit codes. Data goes to stdout and everything else to stderr. |
+| **Works with AI agents** | Predictable output and a short [SKILL.md](SKILL.md) for agents that call `pf`. Give them a read-only profile. |
+| **One small binary** | About 4 MB. No runtime, no OpenSSL, nothing else to install. |
+| **Every platform** | Windows, Linux (static) and macOS, on x64 and ARM64. |
 
 ## Install
 
-Pre-built binaries (Windows x64/ARM64, Linux x64/ARM64 static musl, macOS universal) are attached to each `pf-v*` release together with `SHA256SUMS`. The installers verify the checksum and refuse to install on a mismatch.
+**Linux and macOS**
 
-```
-# Linux / macOS
+```sh
 curl -fsSL https://raw.githubusercontent.com/pocketful-tech/pocketful-cli/production/scripts/install.sh | sh
+```
 
-# Windows (PowerShell)
+**Windows (PowerShell)**
+
+```powershell
 irm https://raw.githubusercontent.com/pocketful-tech/pocketful-cli/production/scripts/install.ps1 | iex
 ```
 
-Options (environment variables): `PF_VERSION` (default: latest), `PF_INSTALL_DIR` (default `~/.local/bin` or `%LOCALAPPDATA%\pf\bin`), `PF_REPO`, and `GITHUB_TOKEN` when the repository is private (the one-liners above need a public repo; otherwise download `scripts/install.sh` / `install.ps1` with `gh` or a clone and run them with the token set; see [Releasing](docs/releasing.md#private-repository)).
+The installers download the latest release, check its SHA-256 hash against `SHA256SUMS`, and stop if the hash does not match.
 
-**Manual download.** Get `pf-<version>-<target>.tar.gz` (or `.zip` on Windows) and `SHA256SUMS` from the release page, then verify before unpacking:
-
-```
-sha256sum -c --ignore-missing SHA256SUMS            # Linux
-shasum -a 256 -c --ignore-missing SHA256SUMS        # macOS
-(Get-FileHash pf-<version>-<target>.zip).Hash       # Windows; compare with the line in SHA256SUMS
-```
-
-Targets: `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `universal-apple-darwin`. Put `pf` (or `pf.exe`) anywhere on your `PATH`.
-
-## Run
-
-```
-pf login      # sign in once (password + MPIN, or --qr / --otp)
-pf            # no arguments: full-screen terminal when attached to a terminal
-pf tui        # the full-screen terminal explicitly
-pf summary    # funds, holdings, positions, working orders
-pf doctor     # check connectivity, session and live feed
-```
-
-In the terminal: `1`-`5` switch screens, `/` searches, `b` / `s` trade, `T` picks a theme, `?` shows the keys of the current screen, `q` quits. See the [Terminal guide](docs/terminal.md).
-
-## Commands at a glance
-
-| Area | Commands |
+| Option | Meaning |
 | --- | --- |
-| Account | `login`, `logout`, `whoami`, `profile`, `funds`, `holdings`, `positions`, `summary` |
-| Orders | `orders`, `order ID`, `trades`, `buy`, `sell`, `margin`, `modify`, `cancel`, `exit`, `convert`, `gtt` |
-| Market | `search`, `instrument`, `ltp`, `quote`, `depth`, `history`, `chain`, `market` |
-| Live | `watch`, `stream ticks`, `stream orders`, `positions --live`, `chain --watch` |
-| Lists | `watchlist` (`wl`) |
-| Tools | `tui`, `api`, `doctor`, `config`, `completion` |
+| `PF_VERSION` | Version to install, without the `pf-v` prefix. Default: latest |
+| `PF_INSTALL_DIR` | Install folder. Default `~/.local/bin`, or `%LOCALAPPDATA%\pf\bin` on Windows |
 
-**Symbols**: `RELIANCE` (NSE first, then BSE), `BSE:TCS`, `NIFTY` / `BANKNIFTY` / `SENSEX` / `INDIAVIX` (indices), `NFO:NIFTY26JAN24000CE`, `MCX:CRUDEOIL`, and `NSE:#2885` (by token). Full list of commands and flags: [CLI reference](docs/cli-reference.md).
+You can also download an archive from [Releases](https://github.com/pocketful-tech/pocketful-cli/releases) and put `pf` on your `PATH`. See [Getting started](docs/getting-started.md#manual-download).
 
-```
-pf buy RELIANCE 10 -p 2500                 # limit
-pf sell RELIANCE 10 -p 2448 -t 2450        # SL (limit + trigger)
-pf buy SBIN 100 -p 800 --sl 790 --target 820   # bracket order
-pf buy RELIANCE 10 -p 2500 --wait          # follow until filled / rejected
-pf history NIFTY -i 1d --days 365 --csv > nifty.csv
+## Quick start
+
+```sh
+pf doctor              # checks the API, the session and the live feed; works before you sign in
+pf login --read-only   # password + MPIN, or --qr, or --otp
+pf                     # open the terminal
+pf logout              # end the session and delete the saved token
 ```
 
-## Safety model for writes
+A few commands to try (sample output):
 
-Every write (orders, modify, cancel, exit, convert, GTT, watchlist edits, non-read `pf api` calls) goes through one gate:
+```text
+$ pf ltp NIFTY RELIANCE
+NIFTY      24,180.50
+RELIANCE    2,481.10
 
-1. **Read-only** profiles, and `POCKETFUL_READONLY=1`, refuse every write.
-2. `--dry-run` prints the exact HTTP request (method, URL, JSON body) and sends nothing.
-3. On a terminal you are asked `Send? [y/N]`; the default is No.
-4. Without a terminal (scripts, agents), a write needs `--yes`. Otherwise it fails with `ConfirmationRequired` and sends nothing.
-5. `pf config set confirm-above 200000`: orders worth more than this always ask on a terminal, even with `--yes`, and are refused when no terminal is attached.
-6. Writes are never retried. A timeout or 5xx on a write is reported as `OutcomeUnknown` (`"outcome":"unknown"` in JSON), so you check `pf orders` instead of placing it twice.
+$ pf buy RELIANCE 1 -p 2400 --dry-run
+(prints the HTTP method, URL and JSON body; nothing is sent)
 
-Details: [Orders and safety](docs/orders-and-safety.md). When the exchange is closed, regular orders go to the AMO endpoint automatically.
+$ pf chain NIFTY --greeks      # option chain with live IV, delta and OI
+$ pf watch NIFTY BANKNIFTY     # live prices until Ctrl+C
+```
+
+Symbol formats: `RELIANCE`, `BSE:TCS`, `NIFTY`, `NFO:NIFTY26JAN24000CE`, `MCX:CRUDEOIL`, and `NSE:#2885` (by token).
+
+## Keys
+
+Press `?` in the terminal to see the keys for the current screen.
+
+| Key | Action |
+| --- | --- |
+| `1` to `5` | Market, Chart, Option chain, Portfolio, Orders |
+| `/` or `Ctrl-K` | Search instruments and commands |
+| `b` / `s` | Buy / sell the selected instrument |
+| `c` / `o` | Chart / option chain of the selected instrument |
+| `Enter` | Open the selected row in Chart (Market) |
+| `[` `]` | Previous / next list, expiry or tab |
+| `,` `.` | Previous / next chart interval |
+| `+` `-` | Zoom the chart |
+| `t` | Theme picker (also in search: type "theme") |
+| `q` or `Ctrl-C` | Quit |
+
+Full list: [Terminal guide](docs/terminal.md).
+
+## Order safety
+
+Every write (place, modify, cancel, exit, convert, GTT, watchlist edits) goes through one gate:
+
+1. Read-only profiles, and `POCKETFUL_READONLY=1`, refuse every write.
+2. `--dry-run` prints the exact request and sends nothing.
+3. On a terminal, `pf` asks `Send? [y/N]`. The default is No.
+4. Without a terminal (scripts, agents), a write needs `--yes`, or nothing is sent.
+5. `pf config set confirm-above 200000` always asks before larger orders on a terminal.
+6. Writes are never retried. If a request times out, `pf` says the outcome is unknown, so you check `pf orders` instead of placing the order twice.
+
+Details: [Orders and safety](docs/orders-and-safety.md).
 
 ## Scripting
 
-- `--json` puts machine-readable data on stdout. Errors become `{"ok":false,"error":{"type","message","hint","code"}}`.
-- Live commands with `--json` (`watch`, `stream`, `positions --live`, `chain --watch`) emit NDJSON, one object per line.
-- stdout carries only data. Notices, hints, warnings and prompts go to stderr.
-- Exit codes: `0` ok, `1` failure, `2` usage or validation error, `130` cancelled.
-
-```
+```sh
 pf --json holdings | jq '.totals'
 pf stream orders | jq -c 'select(.data.state=="rejected")'
 pf --json -y buy RELIANCE 1 -p 2400 || echo "not placed"
+pf history NIFTY -i 1d --days 365 --csv > nifty.csv
 ```
 
-Environment variables (`POCKETFUL_PROFILE`, `POCKETFUL_TOKEN` + `POCKETFUL_CLIENT_ID`, `POCKETFUL_READONLY`, `POCKETFUL_CONFIG_DIR`, `POCKETFUL_THEME`, `NO_COLOR`, ...) are listed in [Scripting](docs/scripting.md#environment-variables).
+Exit codes: `0` success, `1` failure, `2` usage or validation error, `130` cancelled. With `--json`, errors look like `{"ok":false,"error":{"type","message","hint","code"}}`. More in [Scripting](docs/scripting.md).
 
-## Security
+## Documentation
 
-- **Session tokens** live in the Windows Credential Manager or the macOS Keychain. On Linux, or when the store is unavailable, they go into `config.json`, which is written atomically with mode `0600` in a `0700` directory.
-- **Passwords, OTPs and MPINs are never stored or logged.** Prompts read from the terminal with echo off.
-- **Only HTTPS and WSS** are used. TLS is rustls with the Mozilla root store. `pf api` accepts paths only, so a token is never sent to another host.
-- `--debug` traces redact `token=` query values. The Authorization header is never printed.
-- The release build uses `panic = "abort"` and stripped symbols. It has no telemetry.
+| Guide | Contents |
+| --- | --- |
+| [Getting started](docs/getting-started.md) | Install, sign in, first commands |
+| [Terminal guide](docs/terminal.md) | Every screen and key, the order ticket, search, themes |
+| [CLI reference](docs/cli-reference.md) | Every command and flag, symbols, intervals |
+| [Orders and safety](docs/orders-and-safety.md) | The write gate, `--dry-run`, `--yes`, AMO, pre-trade checks |
+| [Scripting](docs/scripting.md) | JSON, exit codes, NDJSON, CSV, environment variables, agents |
+| [Configuration](docs/configuration.md) | Config folder, profiles, token storage, themes |
+| [Troubleshooting](docs/troubleshooting.md) | Session errors, colours and fonts, platform notes |
+| [Releasing](docs/releasing.md) | Release workflow, installers, local builds |
+| [SKILL.md](SKILL.md) | Short guide for AI agents that call `pf` |
 
 ## Build from source
 
+Needs Rust 1.85 or newer (edition 2024).
+
+```sh
+git clone https://github.com/pocketful-tech/pocketful-cli
+cd pocketful-cli
+cargo build --release     # binary: target/release/pf (pf.exe on Windows)
 ```
-cargo build --release          # target/release/pf(.exe)
+
+Builds for several targets on one machine: `scripts/build-local.sh` or `scripts\build-local.ps1`. See [Releasing](docs/releasing.md#local-builds).
+
+## Contributing
+
+Bug reports and pull requests are welcome. Before you open a pull request, run:
+
+```sh
+cargo fmt
+cargo clippy --all-targets -- -D warnings
 cargo test
-scripts/build-local.sh         # or scripts\build-local.ps1 on Windows
 ```
 
-`build-local` builds every target this machine can, into `dist/<version>/` as archives plus `SHA256SUMS`: the host target, and `x86_64-unknown-linux-musl` inside a `rust:alpine` container when Docker is running.
+- `cargo test` needs no account. Tests that use the live API are marked `#[ignore]` and only read data.
+- Never place real orders while developing. Use `--dry-run` and a read-only profile.
+- Keep every write behind the single write gate in `src/app.rs`.
 
-Rust 1.85+ (edition 2024). TLS is rustls with the `ring` provider, so there is no OpenSSL and no C toolchain beyond what `ring` needs. On Windows without Visual Studio, use the GNU toolchain: `rustup override set stable-x86_64-pc-windows-gnu` (`build-local.ps1` picks it automatically when there is no MSVC linker).
+## Privacy
 
-## Release (maintainers)
+`pf` sends no telemetry. It talks only to the Pocketful API and market feed. Your session token is kept in the system keychain where there is one (Windows Credential Manager, macOS Keychain), and otherwise in a config file that only your user can read. See [Configuration](docs/configuration.md).
 
-One click: GitHub > Actions > `pf-release` > Run workflow. Leave `version` empty to use the version in `Cargo.toml`. The workflow tests, builds all targets (MSVC on Windows runners, `cargo-zigbuild` for static Linux musl, Xcode for macOS plus a `lipo` universal binary), runs `pf --version` on each runnable binary, and uploads the archives and `SHA256SUMS` as workflow artifacts. Tick `publish` to also create the GitHub Release `pf-v<version>`. Pushing a tag `pf-v<version>` does the same and always publishes. Bump `version` in `Cargo.toml` first so the binary reports the same number. More in [Releasing](docs/releasing.md).
+## Disclaimer
 
-## Source layout
-
-| File | What |
-| --- | --- |
-| `src/cli.rs` | Command-line surface (clap) |
-| `src/http.rs` | REST client, headers, envelope, error mapping |
-| `src/planner.rs` | Pure order planner: validation and exact request bodies (unit-tested) |
-| `src/wire.rs` | Status mapping, AMO window, P&L math, wire quantities |
-| `src/feed.rs` | Websocket (rustls + tungstenite), binary feed codec, reconnecting feed |
-| `src/qr.rs` | QR login and terminal rendering |
-| `src/instruments.rs` | Instrument normalization, symbol syntax, index aliases |
-| `src/app.rs` | Session, write gate, instrument resolution |
-| `src/cmd_*.rs` | Commands |
-| `src/tui/` | The full-screen terminal: one file per screen, plus order ticket, search palette, themes |
-
-Protocol reference: [`../docs/broker/`](../docs/broker/01-auth-and-http.md) (`01-auth-and-http.md`, `02-orders-and-portfolio.md`, `03-market-data.md`).
+Trading involves risk. This software comes without warranty. Check every order before you send it.

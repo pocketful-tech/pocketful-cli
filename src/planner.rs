@@ -670,15 +670,8 @@ pub fn plan_cancel(rows: &[&Row], client_id: &str) -> Result<Vec<Plan>> {
     let mut steps = vec![];
     let mut batch = vec![];
     let single = rows.len() == 1;
-    let step = |path: &str, body: Value| Plan {
-        method: "POST",
-        path: path.into(),
-        query: vec![],
-        body: Some(body),
-        kind: "exit".into(),
-        warnings: vec![],
-        slices: 1,
-    };
+    let step =
+        |path: &str, body: Value| Plan { method: "POST", path: path.into(), query: vec![], body: Some(body), kind: "exit".into(), warnings: vec![], slices: 1 };
     for row in rows {
         let exec = wire::exec_type(row);
         let oms = s(row.get("omsOrderId"));
@@ -695,7 +688,8 @@ pub fn plan_cancel(rows: &[&Row], client_id: &str) -> Result<Vec<Plan>> {
                     ));
                 }
             }
-            "CO" => steps.push(step("v1/orderapis/exitCOOrder", json!({"clientId": client_id, "exchangeOrderId": exo, "legOrderIndicator": leg, "omsOrderId": oms}))),
+            "CO" => steps
+                .push(step("v1/orderapis/exitCOOrder", json!({"clientId": client_id, "exchangeOrderId": exo, "legOrderIndicator": leg, "omsOrderId": oms}))),
             "SPREAD" => steps.push(step(
                 "v1/orderapis/exitSpreadOrder",
                 json!({"clientId": client_id, "exchangeOrderId": exo, "legOrderIndicator": leg, "omsOrderId": oms, "status": "CONFIRMED"}),
@@ -1026,7 +1020,16 @@ mod tests {
         .unwrap();
         assert_eq!(p.body.as_ref().unwrap()["positions"].as_array().unwrap().len(), 1);
         let c = plan_convert(
-            &Convert { exchange: "NFO".into(), token: 9, product: "NRML".into(), new_product: "MIS".into(), net: 2.0, multiplier: 75.0, units: None, carried_forward: true },
+            &Convert {
+                exchange: "NFO".into(),
+                token: 9,
+                product: "NRML".into(),
+                new_product: "MIS".into(),
+                net: 2.0,
+                multiplier: 75.0,
+                units: None,
+                carried_forward: true,
+            },
             "C1",
         )
         .unwrap();

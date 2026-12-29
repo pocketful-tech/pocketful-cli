@@ -1,7 +1,7 @@
 //! Drawing for the Orders workspace: tab strip, the responsive tables and the detail pane.
 
-use super::model::{FLASH_MS, Flash, GttRow, OrdRow, Tab, dist_pct, gtt_state, timeline};
 use super::OrdersView;
+use super::model::{FLASH_MS, Flash, GttRow, OrdRow, Tab, dist_pct, gtt_state, timeline};
 use crate::out;
 use crate::tui::core::Cx;
 use crate::tui::theme::Theme;
@@ -291,7 +291,13 @@ impl OrdersView {
     fn qty_text_w(&self, rows: &[&OrdRow]) -> usize {
         let m = rows
             .iter()
-            .map(|r| if self.tab == Tab::Trades { out::money(r.filled(), 0).chars().count() } else { format!("{}/{}", out::money(r.filled(), 0), out::money(r.qty(), 0)).chars().count() })
+            .map(|r| {
+                if self.tab == Tab::Trades {
+                    out::money(r.filled(), 0).chars().count()
+                } else {
+                    format!("{}/{}", out::money(r.filled(), 0), out::money(r.qty(), 0)).chars().count()
+                }
+            })
             .max()
             .unwrap_or(5);
         m.clamp(5, 12)
@@ -481,10 +487,7 @@ impl OrdersView {
             Span::raw("  "),
             Span::styled(format!("● {}", o.status_text()), st.add_modifier(Modifier::BOLD)),
         ]));
-        v.push(Line::from(Span::styled(
-            format!("{} · {} · {}", o.type_short(), o.product(), s_or(&crate::util::s(o.row.get("validity")), "DAY")),
-            t.muted(),
-        )));
+        v.push(Line::from(Span::styled(format!("{} · {} · {}", o.type_short(), o.product(), s_or(&crate::util::s(o.row.get("validity")), "DAY")), t.muted())));
         let reason = o.reason();
         let raw = o.raw_status();
         if o.state() == "rejected" || wire::is_action_rejected(&raw) || !reason.is_empty() {
@@ -560,7 +563,11 @@ impl OrdersView {
             Span::styled(format!("● {}", g.status().to_ascii_uppercase()), state_style(t, gtt_state(&g.status())).add_modifier(Modifier::BOLD)),
         ]));
         v.push(Line::from(Span::styled(
-            format!("{} GTT · {}", g.type_label(), if g.is_oco() { "stop-loss and target, one cancels the other" } else { "places an order when the trigger is crossed" }),
+            format!(
+                "{} GTT · {}",
+                g.type_label(),
+                if g.is_oco() { "stop-loss and target, one cancels the other" } else { "places an order when the trigger is crossed" }
+            ),
             t.muted(),
         )));
         if !g.reject().is_empty() {

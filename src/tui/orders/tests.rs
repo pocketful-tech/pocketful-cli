@@ -33,10 +33,32 @@ fn fixtures() -> Vec<Row> {
     vec![
         order("2601010001", "INFY-EQ", 1594, "BUY", "CONFIRMED", 10, 0, 1500.0, 0, json!({})),
         order("2601010002", "TCS-EQ", 11536, "SELL", "COMPLETE", 5, 5, 3500.0, 1, json!({"exchangeTime": T0 + 150})),
-        order("2601010003", "RELIANCE-EQ", 2885, "BUY", "REJECTED", 20, 0, 1250.0, 2, json!({"rejectionReason": "RMS: Margin exceeds. Required 25,000, available 12,400"})),
+        order(
+            "2601010003",
+            "RELIANCE-EQ",
+            2885,
+            "BUY",
+            "REJECTED",
+            20,
+            0,
+            1250.0,
+            2,
+            json!({"rejectionReason": "RMS: Margin exceeds. Required 25,000, available 12,400"}),
+        ),
         order("2601010004", "SBIN-EQ", 3045, "BUY", "PARTIAL_TRADE", 100, 40, 620.0, 3, json!({})),
         order("2601010005", "ITC-EQ", 1660, "BUY", "AMO_NEW_CONFIRMED", 50, 0, 410.0, 4, json!({"executionType": "AMO", "product": "CNC"})),
-        order("2601010006", "HDFCBANK-EQ", 1333, "SELL", "CONFIRMED", 15, 0, 1610.0, 5, json!({"executionType": "CO", "orderType": "SL", "triggerPrice": 1600, "legOrderIndicator": "FIRST"})),
+        order(
+            "2601010006",
+            "HDFCBANK-EQ",
+            1333,
+            "SELL",
+            "CONFIRMED",
+            15,
+            0,
+            1610.0,
+            5,
+            json!({"executionType": "CO", "orderType": "SL", "triggerPrice": 1600, "legOrderIndicator": "FIRST"}),
+        ),
         order("2601010007", "WIPRO-EQ", 3787, "SELL", "CANCEL_CONFIRMED", 30, 0, 250.0, 6, json!({})),
     ]
 }
@@ -160,7 +182,8 @@ fn rejected_frame_is_an_error_toast_with_reason() {
 #[test]
 fn new_order_frame_is_inserted_on_top() {
     let mut v = loaded_view();
-    let frame = json!({"oms_order_id": "9", "order_status": "CONFIRMED", "trading_symbol": "ZOMATO-EQ", "order_side": "BUY", "quantity": 3, "exchange_str": "NSE"});
+    let frame =
+        json!({"oms_order_id": "9", "order_status": "CONFIRMED", "trading_symbol": "ZOMATO-EQ", "order_side": "BUY", "quantity": 3, "exchange_str": "NSE"});
     let (fr, is_order) = wire::parse_order_frame(&frame);
     assert!(is_order);
     let m = merge_frame(&mut v.orders, fr, 1_900_000_000_000);

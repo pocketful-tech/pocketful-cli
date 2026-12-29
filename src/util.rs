@@ -38,9 +38,10 @@ pub fn list_of(v: &Value, key: Option<&str>) -> Vec<Row> {
     }
     let Some(o) = v.as_object() else { return vec![] };
     if let Some(k) = key
-        && let Some(Value::Array(a)) = o.get(k) {
-            return to_rows(a);
-        }
+        && let Some(Value::Array(a)) = o.get(k)
+    {
+        return to_rows(a);
+    }
     match o.get("data") {
         Some(Value::Array(a)) => to_rows(a),
         Some(Value::Object(inner)) => match key.and_then(|k| inner.get(k)) {

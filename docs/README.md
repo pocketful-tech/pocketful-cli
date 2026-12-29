@@ -1,6 +1,6 @@
-# pf documentation
+# Pocketful CLI documentation
 
-`pf` is a single-binary command-line client and full-screen trading terminal for Pocketful. This folder is the full manual. The [project README](../README.md) is the short version.
+Pocketful CLI (`pf`) is a single-binary command-line client and full-screen trading terminal for Pocketful. This folder is the full manual. The [project README](../README.md) is the short version.
 
 ## Start here
 

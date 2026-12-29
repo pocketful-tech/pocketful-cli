@@ -68,29 +68,6 @@ pf-0.2.0-x86_64-unknown-linux-musl/
 
 Archives from the local build scripts (below) are named for the machine's own target, for example `pf-0.1.0-x86_64-pc-windows-gnu.zip`. The installers look for the release targets, so local archives are for testing and manual installs, not for the installers.
 
-### Private repository
-
-The one-line installers download the script from `raw.githubusercontent.com`, which only works for a public repository. For a private repository:
-
-1. Fetch the script with an authenticated tool, or from a clone:
-
-   ```
-   gh api repos/pocketful-tech/pocketful-cli/contents/scripts/install.sh \
-     -H "Accept: application/vnd.github.raw" > install.sh
-   ```
-2. Run it with a token that can read the repository's releases. With a token set, the installer downloads release assets through the GitHub API:
-
-   ```
-   GITHUB_TOKEN=$(gh auth token) sh install.sh
-   ```
-
-   ```powershell
-   $env:GITHUB_TOKEN = gh auth token
-   .\install.ps1
-   ```
-
-Use `PF_REPO` if the repository is not `pocketful-tech/pocketful-cli`. Do not put a token in a shared script or a command history you keep.
-
 ## Local builds
 
 Requirements: Rust 1.85 or newer (edition 2024). TLS is rustls with the `ring` provider, so there is no OpenSSL and no C toolchain beyond what `ring` needs.
