@@ -80,8 +80,8 @@ jobs:
           matrix+=',{"target":"x86_64-unknown-linux-musl","os":"ubuntu-24.04","kind":"zig","test":true,"smoke":true}'
           matrix+=',{"target":"aarch64-unknown-linux-musl","os":"ubuntu-24.04","kind":"zig","test":false,"smoke":false}'
           if [ "$macos" = "true" ]; then
-            matrix+=',{"target":"x86_64-apple-darwin","os":"macos-14","kind":"macos","test":false,"smoke":true}'
-            matrix+=',{"target":"aarch64-apple-darwin","os":"macos-14","kind":"macos","test":true,"smoke":true}'
+            matrix+=',{"target":"x86_64-apple-darwin","os":"macos-latest","kind":"macos","test":false,"smoke":true}'
+            matrix+=',{"target":"aarch64-apple-darwin","os":"macos-latest","kind":"macos","test":true,"smoke":true}'
           fi
           echo "matrix=[$matrix]" >> "$GITHUB_OUTPUT"
           echo "Version $version, publish=$publish, macos=$macos"
@@ -195,7 +195,7 @@ jobs:
     name: macOS universal
     needs: [meta, build]
     if: needs.meta.outputs.macos == 'true'
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       VERSION: ${{ needs.meta.outputs.version }}
     steps:
