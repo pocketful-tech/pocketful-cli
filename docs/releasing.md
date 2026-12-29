@@ -48,7 +48,8 @@ Each archive is named `pf-<version>-<target>.tar.gz` (`.zip` on Windows) and hol
 pf-0.2.0-x86_64-unknown-linux-musl/
   pf               (pf.exe on Windows)
   README.md
-  LICENSE.txt
+  LICENSE
+  CHANGELOG.md
 ```
 
 `README.md` is copied from `README.md`. Its links into `docs/` only work when it is read in the repository, not from inside an archive.

@@ -150,7 +150,7 @@ jobs:
           fi
           cp README.md "stage/$name/"
           cp -r docs "stage/$name/"
-          printf 'pf %s\nPrivate software, all rights reserved (see Cargo.toml: license = "UNLICENSED").\n' "$VERSION" > "stage/$name/LICENSE.txt"
+          cp LICENSE CHANGELOG.md "stage/$name/"
           if [ "${{ matrix.kind }}" = "windows" ]; then
             pwsh -NoProfile -Command "Compress-Archive -Path 'stage/$name' -DestinationPath 'out/$name.zip'"
           else
@@ -202,7 +202,7 @@ jobs:
           "stage/$name/pf" --version
           cp README.md "stage/$name/"
           cp -r docs "stage/$name/"
-          printf 'pf %s\nPrivate software, all rights reserved (see Cargo.toml: license = "UNLICENSED").\n' "$VERSION" > "stage/$name/LICENSE.txt"
+          cp LICENSE CHANGELOG.md "stage/$name/"
           tar -C stage -czf "out/$name.tar.gz" "$name"
           ls -l out
       - uses: actions/upload-artifact@v4
@@ -247,5 +247,5 @@ jobs:
           gh release create "$tag" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "pf ${VERSION}" \
-            --notes "Command-line client for Pocketful. Install: see README.md. Verify downloads against SHA256SUMS."
+            --title "Pocketful CLI ${VERSION}" \
+            --notes "Pocketful CLI ${VERSION}. Install and changes: see README.md and CHANGELOG.md. Verify downloads against SHA256SUMS."

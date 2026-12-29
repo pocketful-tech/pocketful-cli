@@ -19,7 +19,7 @@ pack() { # target binary
   mkdir -p "$stage/$name"
   cp "$2" "$stage/$name/pf"
   cp "$src/README.md" "$stage/$name/"
-  printf 'pf %s\nPrivate software, all rights reserved (see Cargo.toml: license = "UNLICENSED").\n' "$version" > "$stage/$name/LICENSE.txt"
+  cp "$src/LICENSE" "$src/CHANGELOG.md" "$stage/$name/"
   tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
   echo "  -> $out/$name.tar.gz"
 }

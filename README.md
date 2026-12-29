@@ -8,6 +8,7 @@
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-5266EB)
 ![Rust](https://img.shields.io/badge/built%20with-Rust-000000?logo=rust)
 ![TLS](https://img.shields.io/badge/TLS-rustls-26A69A)
+[![License: MIT](https://img.shields.io/badge/license-MIT-5266EB)](LICENSE)
 
 <img src="docs/assets/banner.svg" alt="Pocketful CLI: a candlestick chart, a watchlist and the pf prompt in a terminal window" width="100%">
 
@@ -166,21 +167,23 @@ Builds for several targets on one machine: `scripts/build-local.sh` or `scripts\
 
 ## Contributing
 
-Bug reports and pull requests are welcome. Before you open a pull request, run:
+Bug reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the checks every pull request must pass, and the rules for code that can trade. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ```sh
-cargo fmt
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-- `cargo test` needs no account. Tests that use the live API are marked `#[ignore]` and only read data.
-- Never place real orders while developing. Use `--dry-run` and a read-only profile.
-- Keep every write behind the single write gate in `src/app.rs`.
+## Security
+
+Found a vulnerability? Do not open a public issue. Report it privately as described in [SECURITY.md](SECURITY.md).
 
 ## Privacy
 
 `pf` sends no telemetry. It talks only to the Pocketful API and market feed. Your session token is kept in the system keychain where there is one (Windows Credential Manager, macOS Keychain), and otherwise in a config file that only your user can read. See [Configuration](docs/configuration.md).
+
+## License
+
+[MIT](LICENSE).
 
 ## Disclaimer
 

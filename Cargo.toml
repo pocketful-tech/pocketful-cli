@@ -3,7 +3,8 @@ name = "pocketful-cli"
 version = "0.1.0"
 edition = "2024"
 description = "Fast, single-binary command-line client for Pocketful: login, portfolio, orders, GTT, option chains, history and live streams."
-license = "UNLICENSED"
+license = "MIT"
+repository = "https://github.com/pocketful-tech/pocketful-cli"
 publish = false
 
 [[bin]]

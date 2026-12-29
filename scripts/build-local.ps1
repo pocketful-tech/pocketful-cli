@@ -26,7 +26,8 @@ function Pack($target, $binPath, $isWindows) {
   New-Item -ItemType Directory -Path $stage | Out-Null
   Copy-Item $binPath $stage
   Copy-Item (Join-Path $Source 'README.md') $stage
-  "pf $version`nPrivate software, all rights reserved (see Cargo.toml: license = `"UNLICENSED`").`n" | Set-Content -NoNewline -Encoding ascii (Join-Path $stage 'LICENSE.txt')
+  Copy-Item (Join-Path $Source 'LICENSE') $stage
+  Copy-Item (Join-Path $Source 'CHANGELOG.md') $stage
   if ($isWindows) {
     $dest = Join-Path $Out "$name.zip"
     if (Test-Path $dest) { Remove-Item $dest }
