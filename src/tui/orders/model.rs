@@ -17,18 +17,16 @@ pub enum Tab {
     Executed,
     All,
     Trades,
-    Gtt,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Open, Tab::Executed, Tab::All, Tab::Trades, Tab::Gtt];
+    pub const ALL: [Tab; 4] = [Tab::Open, Tab::Executed, Tab::All, Tab::Trades];
     pub fn label(self) -> &'static str {
         match self {
             Tab::Open => "Open",
             Tab::Executed => "Executed",
             Tab::All => "All",
             Tab::Trades => "Trades",
-            Tab::Gtt => "GTT",
         }
     }
     pub fn index(self) -> usize {
@@ -46,17 +44,15 @@ impl Tab {
             Tab::Executed => "No executed orders today",
             Tab::All => "No orders today",
             Tab::Trades => "No trades today",
-            Tab::Gtt => "No GTT orders",
         }
     }
-    /// Does an order row belong on this tab? (GTT rows are a separate list.)
+    /// Does an order row belong on this tab?
     pub fn takes(self, r: &OrdRow) -> bool {
         match self {
             Tab::Open => r.is_open(),
             Tab::Executed => !r.is_open(),
             Tab::All => true,
             Tab::Trades => r.filled() > 0.0,
-            Tab::Gtt => false,
         }
     }
 }

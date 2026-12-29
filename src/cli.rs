@@ -96,6 +96,10 @@ pub enum Cmd {
     /// Good-till-triggered orders
     #[command(subcommand)]
     Gtt(GttCmd),
+    /// Price alerts (read-only list)
+    Alerts,
+    /// IPOs: open, upcoming, closed and listed issues, or your applications (read-only)
+    Ipo(IpoArgs),
 
     /// Search instruments
     Search(SearchArgs),
@@ -223,6 +227,24 @@ pub struct PositionsArgs {
     /// Live MTM from the feed (refreshes until Ctrl+C)
     #[arg(long)]
     pub live: bool,
+}
+
+#[derive(ValueEnum, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum IpoStatus {
+    Open,
+    Upcoming,
+    Closed,
+    Listed,
+}
+
+#[derive(Args)]
+pub struct IpoArgs {
+    /// Only issues in this state (default: all)
+    #[arg(long, value_enum, conflicts_with = "apps")]
+    pub status: Option<IpoStatus>,
+    /// Show your IPO applications instead of the issue list
+    #[arg(long)]
+    pub apps: bool,
 }
 
 #[derive(Args)]

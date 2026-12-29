@@ -28,25 +28,42 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Ws {
+    Overview,
     Market,
     Chart,
     Chain,
     Portfolio,
     Orders,
+    Ipo,
 }
 impl Ws {
-    pub const ALL: [Ws; 5] = [Ws::Market, Ws::Chart, Ws::Chain, Ws::Portfolio, Ws::Orders];
+    /// Tab order. Keys 1..=N follow it. To add a workspace: add a variant, list it here, give it labels, and push its
+    /// view in `tui::make_views` at the same position.
+    pub const ALL: [Ws; 7] = [Ws::Overview, Ws::Market, Ws::Chart, Ws::Chain, Ws::Portfolio, Ws::Orders, Ws::Ipo];
     pub fn label(self) -> &'static str {
         match self {
+            Ws::Overview => "Overview",
             Ws::Market => "Market",
             Ws::Chart => "Chart",
             Ws::Chain => "Option chain",
             Ws::Portfolio => "Portfolio",
             Ws::Orders => "Orders",
+            Ws::Ipo => "IPO",
+        }
+    }
+    /// Label for narrow headers.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Ws::Chain => "Chain",
+            w => w.label(),
         }
     }
     pub fn index(self) -> usize {
         Ws::ALL.iter().position(|w| *w == self).unwrap_or(0)
+    }
+    /// The workspace on key `1`..: `n` is the 1-based number.
+    pub fn from_number(n: usize) -> Option<Ws> {
+        n.checked_sub(1).and_then(|i| Ws::ALL.get(i)).copied()
     }
 }
 

@@ -26,6 +26,8 @@ pf --json quote NIFTY RELIANCE
 pf --json history RELIANCE -i 1d --days 30
 pf --json chain NIFTY --strikes 5 --greeks
 pf --json market              # is the exchange open / in AMO?
+pf --json alerts              # price alerts
+pf --json ipo --status open   # IPOs; add --apps for your applications
 ```
 
 If the error type is `MissingSession` or `SessionExpired`, stop and ask the user to run `pf login`. Never ask for

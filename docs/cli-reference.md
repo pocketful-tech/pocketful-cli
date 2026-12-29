@@ -211,6 +211,23 @@ pf gtt create RELIANCE 10 --trigger 2400 --price 2395
 pf gtt create RELIANCE 10 -t 2800 -p 2795 --sell --sl-trigger 2200 --sl-price 2195
 ```
 
+## Price alerts and IPOs
+
+Both are read-only. Both take `--json`.
+
+| Command | What it does |
+| --- | --- |
+| `pf alerts` | List your price alerts: id, symbol, exchange, condition, price, status, frequency and note |
+| `pf ipo [--status <STATE>] [--apps]` | List IPOs. `--status` shows only one state: `open`, `upcoming`, `closed` or `listed` (default: all). `--apps` shows your IPO applications instead (symbol, applied date, quantity, price, amount, status). `--status` and `--apps` cannot be combined |
+
+```
+pf alerts
+pf ipo --status open
+pf ipo --apps --json
+```
+
+Pausing or deleting an alert is done in the [terminal](terminal.md#orders-6). `pf` does not apply for IPOs.
+
 ## Watchlists
 
 `pf watchlist` (alias `wl`). Names are 1 to 20 characters. Lists are found by name (any case) or id.

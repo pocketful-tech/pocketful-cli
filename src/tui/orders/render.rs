@@ -1,7 +1,8 @@
 //! Drawing for the Orders workspace: tab strip, the responsive tables and the detail pane.
 
-use super::OrdersView;
 use super::model::{FLASH_MS, Flash, GttRow, OrdRow, Tab, dist_pct, gtt_state, timeline};
+use super::{OrdersView, Pane};
+use crate::alerts::Alert;
 use crate::out;
 use crate::tui::core::Cx;
 use crate::tui::theme::Theme;
@@ -36,6 +37,10 @@ enum C {
     SlTrig,
     SlDist,
     Ltp,
+    Cond,
+    Expiry,
+    Note,
+    Freq,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -139,42 +144,85 @@ fn dist_span(t: &Theme, d: Option<f64>, w: usize) -> Span<'static> {
     }
 }
 
+/// Header row plus body lines, below the tab strip or the pane border.
+fn render_table(f: &mut Frame, t: &Theme, rest: Rect, cols: &[Col], lines: Vec<Line<'static>>) {
+    let mut hs = vec![];
+    for (i, c) in cols.iter().enumerate() {
+        if i > 0 {
+            hs.push(Span::raw(" "));
+        }
+        hs.push(Span::raw(pad(c.title, c.w as usize, c.right)));
+    }
+    f.render_widget(Paragraph::new(Line::from(hs)).style(t.header()), Rect { height: 1, ..rest });
+    for (i, l) in lines.into_iter().enumerate() {
+        f.render_widget(Paragraph::new(l), Rect { y: rest.y + 1 + i as u16, height: 1, ..rest });
+    }
+}
+
+/// First visible row so that `sel` stays on screen.
+fn scroll_top(top: usize, sel: usize, n: usize, h: usize) -> usize {
+    let mut top = top.min(n.saturating_sub(h));
+    if sel < top {
+        top = sel;
+    } else if h > 0 && sel >= top + h {
+        top = sel + 1 - h;
+    }
+    top
+}
+
+fn lines_scrolled(f: &mut Frame, inner: Rect, lines: Vec<Line<'static>>, scroll: &mut u16) {
+    let max = lines.len().saturating_sub(inner.height as usize) as u16;
+    *scroll = (*scroll).min(max);
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((*scroll, 0)), inner);
+}
+
 impl OrdersView {
     pub(super) fn draw(&mut self, f: &mut Frame, area: Rect, cx: &Cx) {
-        enum Pane {
-            Right(u16),
-            Bottom(u16),
-            Hidden,
-        }
-        let pane = if area.width >= 150 {
-            Pane::Right(50)
-        } else if area.height >= 30 && area.width >= 90 {
-            Pane::Bottom(13)
-        } else {
-            Pane::Hidden
-        };
+        let [left, right] = self.board.split(0, area);
+        let [gtt, alerts] = self.board.split(1, right);
+        let rects = self.board.zoomed(area, [left, gtt, alerts]);
+        self.pane_rects = rects;
         self.detail_rect = Rect::default();
-        if matches!(pane, Pane::Hidden) && self.detail_focus && self.len() > 0 {
-            self.tab_rects.clear();
-            self.body = Rect::default();
-            self.draw_detail(f, area, cx, true);
+        self.tab_rects.clear();
+        self.body = Rect::default();
+        self.gtt_body = Rect::default();
+        self.alert_body = Rect::default();
+        if rects[0].width > 0 {
+            self.draw_orders(f, rects[0], cx);
+        }
+        if rects[1].width > 0 {
+            self.draw_gtt(f, rects[1], cx);
+        }
+        if rects[2].width > 0 {
+            self.draw_alerts(f, rects[2], cx);
+        }
+        self.board.render_dividers(f, cx);
+    }
+
+    /// Right-hand note of a pane: the divider-mode hint on the focused pane, otherwise `note`.
+    fn pane_note(&self, pane: Pane, note: String) -> String {
+        match (self.board.mode_hint(), self.pane() == pane) {
+            (Some(h), true) => h.to_string(),
+            _ => note,
+        }
+    }
+
+    fn draw_orders(&mut self, f: &mut Frame, area: Rect, cx: &Cx) {
+        let focused = self.board.is_focused(0);
+        if area.height < 30 && self.detail_focus && self.len() > 0 {
+            self.draw_detail(f, area, cx, focused);
             return;
         }
-        let (list, det) = match pane {
-            Pane::Right(w) => {
-                let [l, r] = Layout::horizontal([Constraint::Min(40), Constraint::Length(w)]).areas(area);
-                (l, Some(r))
-            }
-            Pane::Bottom(h) => {
-                let [l, b] = Layout::vertical([Constraint::Min(8), Constraint::Length(h)]).areas(area);
-                (l, Some(b))
-            }
-            Pane::Hidden => (area, None),
+        let (list, det) = if area.height >= 30 && area.width >= 40 && self.len() > 0 {
+            let [l, b] = Layout::vertical([Constraint::Min(8), Constraint::Length((area.height * 2 / 5).clamp(13, 20))]).areas(area);
+            (l, Some(b))
+        } else {
+            (area, None)
         };
-        self.draw_list(f, list, cx);
+        self.draw_list(f, list, cx, focused && !self.detail_focus);
         if let Some(d) = det {
             self.detail_rect = d;
-            self.draw_detail(f, d, cx, self.detail_focus);
+            self.draw_detail(f, d, cx, focused && self.detail_focus);
         }
     }
 
@@ -198,9 +246,9 @@ impl OrdersView {
         parts.join(" · ")
     }
 
-    fn draw_list(&mut self, f: &mut Frame, area: Rect, cx: &Cx) {
+    fn draw_list(&mut self, f: &mut Frame, area: Rect, cx: &Cx, focused: bool) {
         let t = &cx.theme;
-        let block = widgets::panel_note(t, "Orders", self.note(cx), !self.detail_focus);
+        let block = widgets::panel_note(t, "Orders", self.pane_note(Pane::Orders, self.note(cx)), focused);
         let inner = block.inner(area);
         f.render_widget(block, area);
         self.tab_rects.clear();
@@ -236,11 +284,7 @@ impl OrdersView {
             };
         }
         if self.len() == 0 {
-            let msg = match (&self.gtt_err, self.tab) {
-                (Some(e), Tab::Gtt) => format!("GTT orders unavailable: {e}"),
-                _ => self.tab.empty_msg().to_string(),
-            };
-            return widgets::empty(f, rest, t, &msg);
+            return widgets::empty(f, rest, t, self.tab.empty_msg());
         }
         if rest.height < 2 {
             return;
@@ -252,38 +296,100 @@ impl OrdersView {
         let ti = self.tab.index();
         let n = self.len();
         let sel = self.sel_idx();
-        let mut top = self.top[ti].min(n.saturating_sub(h));
-        if sel < top {
-            top = sel;
-        } else if sel >= top + h {
-            top = sel + 1 - h;
-        }
+        let top = scroll_top(self.top[ti], sel, n, h);
         self.top[ti] = top;
 
-        let (cols, lines) = if self.tab == Tab::Gtt {
-            let cols = fit_cols(self.gtt_cols(), rest.width);
-            let lines: Vec<Line> = self.gtts.iter().enumerate().skip(top).take(h).map(|(i, g)| self.gtt_line(cx, &cols, g, i == sel)).collect();
-            (cols, lines)
-        } else {
-            let vis = self.visible();
-            let rows: Vec<&OrdRow> = vis.iter().filter_map(|i| self.orders.get(*i)).collect();
-            let cols = fit_cols(self.order_cols(&rows), rest.width);
-            let qw = self.qty_text_w(&rows);
-            let lines: Vec<Line> = rows.iter().enumerate().skip(top).take(h).map(|(i, r)| self.order_line(cx, &cols, r, i == sel, qw)).collect();
-            (cols, lines)
-        };
-        // Header.
-        let mut hs = vec![];
-        for (i, c) in cols.iter().enumerate() {
-            if i > 0 {
-                hs.push(Span::raw(" "));
-            }
-            hs.push(Span::raw(pad(c.title, c.w as usize, c.right)));
+        let vis = self.visible();
+        let rows: Vec<&OrdRow> = vis.iter().filter_map(|i| self.orders.get(*i)).collect();
+        let cols = fit_cols(self.order_cols(&rows), rest.width);
+        let qw = self.qty_text_w(&rows);
+        let lines: Vec<Line> = rows.iter().enumerate().skip(top).take(h).map(|(i, r)| self.order_line(cx, &cols, r, i == sel, qw)).collect();
+        render_table(f, t, rest, &cols, lines);
+    }
+
+    /* ------------------------------------------------------------ GTT pane */
+
+    fn draw_gtt(&mut self, f: &mut Frame, area: Rect, cx: &Cx) {
+        let t = &cx.theme;
+        let focused = self.board.is_focused(1);
+        let active = self.gtts.iter().filter(|g| gtt_state(&g.status()) == "working").count();
+        let note = if self.gtts.is_empty() { String::new() } else { format!("{}/{} · {} active", self.gtt_idx() + 1, self.gtts.len(), active) };
+        let block = widgets::panel_note(t, "GTT", self.pane_note(Pane::Gtt, note), focused);
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        if inner.height < 2 || inner.width < 12 {
+            return;
         }
-        f.render_widget(Paragraph::new(Line::from(hs)).style(t.header()), Rect { height: 1, ..rest });
-        for (i, l) in lines.into_iter().enumerate() {
-            f.render_widget(Paragraph::new(l), Rect { y: body.y + i as u16, height: 1, ..body });
+        if cx.account.is_none() {
+            return widgets::empty(f, inner, t, "Not signed in");
         }
+        if !self.loaded {
+            return widgets::loading(f, inner, cx, "Loading GTT orders");
+        }
+        if let Some(e) = self.gtt_err.as_ref().filter(|_| self.gtts.is_empty()) {
+            return widgets::empty(f, inner, t, &format!("GTT orders unavailable: {e}"));
+        }
+        if self.gtts.is_empty() {
+            return widgets::empty(f, inner, t, "No GTT orders");
+        }
+        if self.gtt_detail
+            && let Some(g) = self.current_gtt().cloned()
+        {
+            let lines = self.gtt_detail_lines(cx, &g);
+            let mut sc = self.gtt_scroll;
+            lines_scrolled(f, inner, lines, &mut sc);
+            self.gtt_scroll = sc;
+            return;
+        }
+        let body = Rect { y: inner.y + 1, height: inner.height - 1, ..inner };
+        self.gtt_body = body;
+        let h = body.height as usize;
+        self.gtt_page = h;
+        let sel = self.gtt_idx();
+        let top = scroll_top(self.gtop, sel, self.gtts.len(), h);
+        self.gtop = top;
+        let cols = fit_cols(self.gtt_cols(), inner.width);
+        let lines: Vec<Line<'static>> =
+            self.gtts.iter().enumerate().skip(top).take(h).map(|(i, g)| self.gtt_line(cx, &cols, g, focused && i == sel, !focused && i == sel)).collect();
+        render_table(f, t, inner, &cols, lines);
+    }
+
+    /* ------------------------------------------------------------ alerts pane */
+
+    fn draw_alerts(&mut self, f: &mut Frame, area: Rect, cx: &Cx) {
+        let t = &cx.theme;
+        let focused = self.board.is_focused(2);
+        let running = self.alerts.iter().filter(|a| !a.is_paused()).count();
+        let note = if self.alerts.is_empty() { String::new() } else { format!("{}/{} · {} running", self.alert_idx() + 1, self.alerts.len(), running) };
+        let block = widgets::panel_note(t, "Price alerts", self.pane_note(Pane::Alerts, note), focused);
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        if inner.height < 2 || inner.width < 12 {
+            return;
+        }
+        if cx.account.is_none() {
+            return widgets::empty(f, inner, t, "Not signed in");
+        }
+        if !self.loaded {
+            return widgets::loading(f, inner, cx, "Loading alerts");
+        }
+        if let Some(e) = self.alert_err.as_ref().filter(|_| self.alerts.is_empty()) {
+            return widgets::empty(f, inner, t, &format!("Alerts unavailable: {e}"));
+        }
+        if self.alerts.is_empty() {
+            return widgets::empty(f, inner, t, "No price alerts");
+        }
+        let body = Rect { y: inner.y + 1, height: inner.height - 1, ..inner };
+        self.alert_body = body;
+        let h = body.height as usize;
+        self.alert_page = h;
+        let sel = self.alert_idx();
+        let top = scroll_top(self.atop, sel, self.alerts.len(), h);
+        self.atop = top;
+        let cols = fit_cols(alert_cols(), inner.width);
+        let lines: Vec<Line<'static>> =
+            self.alerts.iter().enumerate().skip(top).take(h).map(|(i, a)| alert_line(cx, &cols, a, focused && i == sel, !focused && i == sel)).collect();
+        render_table(f, t, inner, &cols, lines);
     }
 
     /* ------------------------------------------------------------ order tables */
@@ -324,16 +430,16 @@ impl OrdersView {
             ];
         }
         vec![
-            col(C::Time, "TIME", 8, false, 1),
+            col(C::Time, "TIME", 8, false, 3),
             col(C::Side, "SIDE", 6, false, 1),
-            col(C::Sym, "SYMBOL", 14, false, 0),
+            col(C::Sym, "SYMBOL", 11, false, 0),
             col(C::Prod, "PROD", 5, false, 6),
             col(C::Type, "TYPE", 10, false, 4),
             col(C::Qty, "FILLED/QTY", (qw + 5).max(10), true, 2),
             col(C::Price, "PRICE", nw, true, 2),
             col(C::Trig, "TRIGGER", nw, true, 5),
             col(C::Avg, "AVG", nw, true, 3),
-            col(C::Status, "STATUS", 16, false, 1),
+            col(C::Status, "STATUS", 14, false, 1),
             col(C::Id, "ORDER ID", 16, false, 7),
         ]
     }
@@ -402,25 +508,25 @@ impl OrdersView {
     fn gtt_cols(&self) -> Vec<Col> {
         let any_oco = self.gtts.iter().any(|g| g.is_oco());
         let mut v = vec![
-            col(C::Created, "CREATED", 11, false, 4),
-            col(C::Kind, "TYPE", 6, false, 3),
-            col(C::Side, "SIDE", 6, false, 1),
-            col(C::Sym, "SYMBOL", 14, false, 0),
-            col(C::Fill, "QTY", 7, true, 2),
-            col(C::Trig, "TRIGGER", 10, true, 1),
-            col(C::Dist, "VS LTP", 7, true, 1),
+            col(C::Created, "CREATED", 11, false, 8),
+            col(C::Kind, "TYPE", 6, false, 6),
+            col(C::Side, "SIDE", 6, false, 3),
+            col(C::Sym, "SYMBOL", 10, false, 0),
+            col(C::Fill, "QTY", 6, true, 5),
+            col(C::Trig, "TRIGGER", 9, true, 1),
+            col(C::Dist, "VS LTP", 7, true, 4),
         ];
         if any_oco {
-            v.push(col(C::SlTrig, "SL TRIG", 10, true, 5));
-            v.push(col(C::SlDist, "VS LTP", 7, true, 5));
+            v.push(col(C::SlTrig, "SL TRIG", 9, true, 2));
+            v.push(col(C::SlDist, "VS LTP", 7, true, 7));
         }
-        v.push(col(C::Ltp, "LTP", 10, true, 6));
+        v.push(col(C::Ltp, "LTP", 9, true, 1));
         v.push(col(C::Status, "STATUS", 11, false, 1));
-        v.push(col(C::Id, "GTT ID", 12, false, 7));
+        v.push(col(C::Id, "GTT ID", 12, false, 9));
         v
     }
 
-    fn gtt_line(&self, cx: &Cx, cols: &[Col], g: &GttRow, selected: bool) -> Line<'static> {
+    fn gtt_line(&self, cx: &Cx, cols: &[Col], g: &GttRow, selected: bool, marked: bool) -> Line<'static> {
         let t = &cx.theme;
         let ltp = g.inst.as_ref().and_then(|i| cx.ltp(i)).filter(|l| *l > 0.0);
         let mut spans: Vec<Span<'static>> = vec![];
@@ -447,31 +553,33 @@ impl OrdersView {
             }
         }
         let line = Line::from(spans);
-        if selected { line.style(t.selected()) } else { line }
+        if selected {
+            line.style(t.selected())
+        } else if marked {
+            line.style(Style::new().bg(t.surface2))
+        } else {
+            line
+        }
     }
 
     /* ------------------------------------------------------------ detail pane */
 
     fn draw_detail(&mut self, f: &mut Frame, area: Rect, cx: &Cx, focused: bool) {
         let t = &cx.theme;
-        let title = if self.tab == Tab::Gtt { "GTT detail" } else { "Order detail" };
         let note = if focused { "Esc back · j/k scroll".to_string() } else { "Enter to focus".to_string() };
-        let block = widgets::panel_note(t, title, note, focused);
+        let block = widgets::panel_note(t, "Order detail", note, focused);
         let inner = block.inner(area);
         f.render_widget(block, area);
         if inner.height == 0 || inner.width < 10 {
             return;
         }
-        let lines = if let Some(o) = self.current_order() {
-            self.order_detail(cx, o, inner.width as usize)
-        } else if let Some(g) = self.current_gtt() {
-            self.gtt_detail(cx, g)
-        } else {
+        let Some(o) = self.current_order() else {
             return widgets::empty(f, inner, t, "Select a row to see its details");
         };
-        let max = lines.len().saturating_sub(inner.height as usize) as u16;
-        self.detail_scroll = self.detail_scroll.min(max);
-        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((self.detail_scroll, 0)), inner);
+        let lines = self.order_detail(cx, o, inner.width as usize);
+        let mut sc = self.detail_scroll;
+        lines_scrolled(f, inner, lines, &mut sc);
+        self.detail_scroll = sc;
     }
 
     fn order_detail(&self, cx: &Cx, o: &OrdRow, width: usize) -> Vec<Line<'static>> {
@@ -549,7 +657,7 @@ impl OrdersView {
         v
     }
 
-    fn gtt_detail(&self, cx: &Cx, g: &GttRow) -> Vec<Line<'static>> {
+    fn gtt_detail_lines(&self, cx: &Cx, g: &GttRow) -> Vec<Line<'static>> {
         let t = &cx.theme;
         let inst = g.inst.as_ref();
         let ltp = inst.and_then(|i| cx.ltp(i)).filter(|l| *l > 0.0);
@@ -606,4 +714,65 @@ impl OrdersView {
 
 fn s_or(v: &str, d: &str) -> String {
     if v.trim().is_empty() { d.to_string() } else { v.trim().to_ascii_uppercase() }
+}
+
+fn alert_cols() -> Vec<Col> {
+    vec![
+        col(C::Sym, "SYMBOL", 10, false, 0),
+        col(C::Cond, "WHEN", 6, false, 2),
+        col(C::Price, "PRICE", 9, true, 1),
+        col(C::Ltp, "LTP", 9, true, 3),
+        col(C::Dist, "VS LTP", 7, true, 4),
+        col(C::Status, "STATUS", 9, false, 1),
+        col(C::Freq, "FREQ", 9, false, 6),
+        col(C::Expiry, "EXPIRES", 10, false, 7),
+        col(C::Note, "NOTE", 16, false, 8),
+    ]
+}
+
+fn alert_line(cx: &Cx, cols: &[Col], a: &Alert, selected: bool, marked: bool) -> Line<'static> {
+    let t = &cx.theme;
+    let ltp = a.exchange_code().and_then(|e| cx.tick(e, a.token)).and_then(|k| k.ltp).filter(|l| *l > 0.0);
+    let st = match a.status.as_str() {
+        "running" => state_style(t, "working"),
+        "paused" => state_style(t, "cancelled"),
+        "triggered" | "completed" => state_style(t, "filled"),
+        _ => t.muted(),
+    };
+    let mut spans: Vec<Span<'static>> = vec![];
+    for (i, c) in cols.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::raw(" "));
+        }
+        let w = c.w as usize;
+        match c.c {
+            C::Sym => spans.extend(sym_spans(t, &a.symbol, &a.exchange, w)),
+            C::Cond => spans.push(Span::raw(pad(
+                match a.op() {
+                    ">" => "above",
+                    "<" => "below",
+                    "=" => "equals",
+                    _ => "-",
+                },
+                w,
+                false,
+            ))),
+            C::Price => spans.push(Span::styled(pad(&out::money(a.value, 2), w, true), t.bold())),
+            C::Ltp => spans.push(Span::raw(pad(&ltp.map(|l| out::money(l, 2)).unwrap_or_default(), w, true))),
+            C::Dist => spans.push(dist_span(t, ltp.and_then(|l| dist_pct(a.value, l)), w)),
+            C::Status => spans.push(Span::styled(pad(&format!("● {}", a.status.to_ascii_uppercase()), w, false), st)),
+            C::Freq => spans.push(Span::styled(pad(&a.frequency, w, false), t.muted())),
+            C::Expiry => spans.push(Span::styled(pad(&if a.expiry > 0 { crate::util::ist_date(a.expiry * 1000) } else { String::new() }, w, false), t.muted())),
+            C::Note => spans.push(Span::styled(pad(&a.note, w, false), t.muted())),
+            _ => spans.push(Span::raw(" ".repeat(w))),
+        }
+    }
+    let line = Line::from(spans);
+    if selected {
+        line.style(t.selected())
+    } else if marked {
+        line.style(Style::new().bg(t.surface2))
+    } else {
+        line
+    }
 }

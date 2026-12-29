@@ -9,7 +9,8 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 
-const EXTRA_GLOBAL: &[(&str, &str)] = &[("Tab / S-Tab", "next / prev workspace"), ("Esc", "close a dialog"), ("Ctrl-C", "quit")];
+const EXTRA_GLOBAL: &[(&str, &str)] =
+    &[("Tab / S-Tab", "next / prev pane"), ("z", "zoom the pane"), ("=", "resize panes"), ("Esc", "close a dialog"), ("Ctrl-C", "quit")];
 
 const SAFETY: &[&str] = &[
     "Orders always ask for confirmation before anything is sent.",

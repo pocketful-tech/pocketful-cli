@@ -1,6 +1,6 @@
 //! 5-level market depth ladder: bids left (green), asks right (red), quantity bars proportional to size.
 
-use super::quote::{lpad, rpad};
+use super::quote::{self, ago, lpad, rpad};
 use crate::feed::Level;
 use crate::instruments::Instrument;
 use crate::out::money;
@@ -12,20 +12,52 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+/// Rows the ladder needs: header, five levels, totals, spread.
+const LADDER_H: u16 = 8;
+
+/// The "Quote & depth" pane: a compact quote summary on top, the five-level ladder below.
 pub fn render(f: &mut Frame, area: Rect, cx: &Cx, inst: Option<&Instrument>, focused: bool) {
     let t = &cx.theme;
-    let b = widgets::panel(t, "Market depth", focused);
+    let tick = inst.and_then(|i| cx.tick_of(i));
+    let title = "Quote & depth";
+    let note = tick.map(|k| format!("tick {}", ago(crate::util::now_ms() - k.time))).unwrap_or_default();
+    let b = widgets::panel_note(t, title, note, focused);
     let inner = b.inner(area);
     f.render_widget(b, area);
     let Some(inst) = inst else {
-        widgets::empty(f, inner, t, "Select a symbol to see depth");
+        widgets::empty(f, inner, t, "Select a symbol to see its quote");
         return;
     };
-    if inst.is_index {
-        widgets::empty(f, inner, t, "Indices have no market depth");
+    if inner.width < 8 || inner.height == 0 {
         return;
     }
-    if inner.width < 24 || inner.height == 0 {
+    let Some(tk) = tick.filter(|k| k.ltp.is_some()) else {
+        if cx.feed.is_on() {
+            widgets::loading(f, inner, cx, "Waiting for quote…");
+        } else {
+            widgets::empty(f, inner, t, "Live feed is off. Sign in to see prices.");
+        }
+        return;
+    };
+    let mut lines = quote::summary(t, inst, tk, inner.width);
+    let need = if inst.is_index { 0 } else { LADDER_H };
+    let sh = (lines.len() as u16).min(inner.height.saturating_sub(need)).max(1);
+    lines.truncate(sh as usize);
+    f.render_widget(Paragraph::new(lines), Rect { height: sh.min(inner.height), ..inner });
+    let rest = Rect { y: inner.y + sh, height: inner.height.saturating_sub(sh), ..inner };
+    if rest.height == 0 {
+        return;
+    }
+    if inst.is_index {
+        widgets::empty(f, rest, t, "Indices have no market depth");
+    } else {
+        ladder(f, rest, cx, inst);
+    }
+}
+
+fn ladder(f: &mut Frame, inner: Rect, cx: &Cx, inst: &Instrument) {
+    let t = &cx.theme;
+    if inner.width < 24 {
         return;
     }
     let tk = cx.tick_of(inst);

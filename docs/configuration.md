@@ -1,6 +1,6 @@
 # Configuration
 
-`pf` keeps a small amount of state on disk: your profiles, a few settings, the terminal theme and a search cache. This page says where, and what is in each file.
+`pf` keeps a small amount of state on disk: your profiles, a few settings, the terminal theme and pane sizes, and a search cache. This page says where, and what is in each file.
 
 ## Config folder
 
@@ -18,6 +18,7 @@
 | `config.json` | Profiles and settings |
 | `tui.json` | The full-screen terminal's saved theme |
 | `tui-mylist.json` | The terminal's "My list" watchlist tab |
+| `tui-layout.json` | The sizes of the terminal's panes (see below) |
 | `cache/instruments.json` | Search and symbol look-up cache |
 
 Files are written atomically (to a temporary file, then renamed). On Linux and macOS, `config.json` has mode `0600` and the folder `0700`.
@@ -91,6 +92,19 @@ The full-screen terminal saves your theme choice in `tui.json`:
 ```
 
 Valid names: `photon-dark`, `photon-light`, `midnight`, `ocean`, `forest`, `mono`. An unknown name or a damaged file is ignored. Delete the file to go back to the default. `POCKETFUL_THEME` overrides it for one run. More in the [Terminal guide](terminal.md#themes).
+
+## Pane layout file
+
+The full-screen terminal saves the size of every divider between panes in `tui-layout.json`. Each key is a divider, and each value is the share of the first pane in percent (10 to 90):
+
+```json
+{
+  "market.main": 40,
+  "orders.right": 60
+}
+```
+
+The file is written when you finish a drag or press a key in divider mode. A divider that is not in the file uses its default. A damaged file is ignored. Delete the file to reset every pane. More in the [Terminal guide](terminal.md#panes).
 
 ## Temporary files
 

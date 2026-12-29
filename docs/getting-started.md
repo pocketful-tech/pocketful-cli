@@ -143,7 +143,7 @@ pf          # no arguments, on a terminal: opens the full-screen terminal
 pf tui      # the same, explicitly
 ```
 
-If there is no saved session, the terminal opens a sign-in dialog (QR code, client id + password + MPIN, or email code). When you are in, use `1` to `5` to switch screens, `/` to search, `?` for help and `q` to quit. The [Terminal guide](terminal.md) lists every key.
+If there is no saved session, the terminal opens a sign-in dialog (QR code, client id + password + MPIN, or email code). When you are in, use `1` to `7` to switch workspaces, `/` to search, `?` for help and `q` to quit. The [Terminal guide](terminal.md) lists every key.
 
 A bare `pf` that is not on a terminal (for example in a pipe), or with `--json`, prints the help text and exits with code 2.
 

@@ -1,22 +1,29 @@
-//! Orders workspace: Open / Executed / All / Trades / GTT tabs, a detail pane, live order pushes, modify and cancel.
+//! Orders workspace: a resizable board of three panes. Orders (left: Open / Executed / All / Trades tabs, detail
+//! strip), GTT triggers (top right) and price alerts (bottom right).
 //!
-//! Data comes from one load job (order books, GTTs, instrument lookups) that is repeated every 15 s while the
-//! workspace is on screen. Live "order" / "trade" pushes update rows in place between polls. Writes go through
+//! Data comes from one load job (order books, GTTs, alerts, instrument lookups) that is repeated every 15 s while
+//! the workspace is on screen. Live "order" / "trade" pushes update rows in place between polls. Writes go through
 //! `cx.confirm` and then a job that sends the planned requests once (never retried).
+//!
+//! Keys: Tab / Shift-Tab (or a click) move the pane focus; `z` zooms the focused pane, `=` resizes dividers (drag
+//! works too). Each pane has its own keys, shown in the status bar.
 
+mod gtt_edit;
 mod model;
 mod render;
 #[cfg(test)]
 mod tests;
 
+use crate::alerts::{self, Alert};
 use crate::cmd_account::order_time;
 use crate::feed::FeedMode;
 use crate::instruments::{self, Instrument};
 use crate::planner;
 use crate::tui::core::{Cx, JobDone, View};
+use crate::tui::panes::{Board, Dir, Split};
 use crate::util::{Row, num, s};
 use crate::wire;
-use model::{Event, GttRow, OrdRow, Tab, change_of, merge_frame, row_key};
+use model::{Event, GttRow, OrdRow, Tab, change_of, gtt_state, merge_frame, row_key};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
@@ -34,6 +41,8 @@ struct Loaded {
     orders: Vec<Row>,
     gtts: Vec<Row>,
     gtt_err: Option<String>,
+    alerts: Vec<Alert>,
+    alert_err: Option<String>,
     insts: HashMap<(u8, u64), Instrument>,
 }
 
@@ -50,10 +59,19 @@ fn inst_key(r: &Row) -> Option<InstKey> {
     (token > 0).then_some((ex, token))
 }
 
+/// The three panes, in focus order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Pane {
+    Orders,
+    Gtt,
+    Alerts,
+}
+
 pub struct OrdersView {
     tab: Tab,
     orders: Vec<OrdRow>,
     gtts: Vec<GttRow>,
+    alerts: Vec<Alert>,
     insts: HashMap<InstKey, Instrument>,
     loaded: bool,
     inflight: bool,
@@ -62,11 +80,22 @@ pub struct OrdersView {
     last_ok: Option<Instant>,
     error: Option<String>,
     gtt_err: Option<String>,
-    sel: [usize; 5],
-    top: [usize; 5],
-    sel_key: [Option<String>; 5],
+    alert_err: Option<String>,
+    sel: [usize; 4],
+    top: [usize; 4],
+    sel_key: [Option<String>; 4],
+    gsel: usize,
+    gtop: usize,
+    gsel_key: Option<String>,
+    asel: usize,
+    atop: usize,
+    asel_key: Option<String>,
+    /// The GTT pane shows the selected trigger's detail instead of the table.
+    gtt_detail: bool,
+    gtt_scroll: u16,
     detail_focus: bool,
     detail_scroll: u16,
+    board: Board,
     history: HashMap<String, Vec<Event>>,
     reload_at: Option<Instant>,
     ro: bool,
@@ -75,7 +104,12 @@ pub struct OrdersView {
     tab_rects: Vec<(Rect, Tab)>,
     body: Rect,
     detail_rect: Rect,
+    gtt_body: Rect,
+    alert_body: Rect,
+    pane_rects: [Rect; 3],
     page: usize,
+    gtt_page: usize,
+    alert_page: usize,
 }
 
 impl Default for OrdersView {
@@ -90,6 +124,7 @@ impl OrdersView {
             tab: Tab::Open,
             orders: vec![],
             gtts: vec![],
+            alerts: vec![],
             insts: HashMap::new(),
             loaded: false,
             inflight: false,
@@ -98,11 +133,21 @@ impl OrdersView {
             last_ok: None,
             error: None,
             gtt_err: None,
-            sel: [0; 5],
-            top: [0; 5],
+            alert_err: None,
+            sel: [0; 4],
+            top: [0; 4],
             sel_key: Default::default(),
+            gsel: 0,
+            gtop: 0,
+            gsel_key: None,
+            asel: 0,
+            atop: 0,
+            asel_key: None,
+            gtt_detail: false,
+            gtt_scroll: 0,
             detail_focus: false,
             detail_scroll: 0,
+            board: Board::new(3, vec![Split::new("orders.main", Dir::H, 56), Split::new("orders.right", Dir::V, 55)]),
             history: HashMap::new(),
             reload_at: None,
             ro: false,
@@ -110,7 +155,20 @@ impl OrdersView {
             tab_rects: vec![],
             body: Rect::default(),
             detail_rect: Rect::default(),
+            gtt_body: Rect::default(),
+            alert_body: Rect::default(),
+            pane_rects: [Rect::ZERO; 3],
             page: 10,
+            gtt_page: 10,
+            alert_page: 10,
+        }
+    }
+
+    fn pane(&self) -> Pane {
+        match self.board.focus {
+            1 => Pane::Gtt,
+            2 => Pane::Alerts,
+            _ => Pane::Orders,
         }
     }
 
@@ -140,6 +198,10 @@ impl OrdersView {
                 Ok(g) => (g, None),
                 Err(e) => (vec![], Some(e.to_string())),
             };
+            let (alerts, alert_err) = match alerts::list(app) {
+                Ok(a) => (a, None),
+                Err(e) => (vec![], Some(e.to_string())),
+            };
             // Resolve instruments: open orders and GTTs first, then the rest, a few per load.
             let mut insts = known;
             let mut budget = RESOLVE_BUDGET;
@@ -160,7 +222,7 @@ impl OrdersView {
                     insts.insert(k, i);
                 }
             }
-            Ok(Loaded { orders, gtts, gtt_err, insts })
+            Ok(Loaded { orders, gtts, gtt_err, alerts, alert_err, insts })
         });
     }
 
@@ -199,10 +261,18 @@ impl OrdersView {
             .collect();
         self.gtts.sort_by_key(|g| std::cmp::Reverse(s(g.row.get("createdAt"))));
         self.gtt_err = l.gtt_err;
+        self.alerts = l.alerts;
+        self.alert_err = l.alert_err;
         self.error = None;
         self.loaded = true;
         self.last_ok = Some(Instant::now());
         self.restore_sel();
+        // Live prices for alert instruments too (price vs trigger).
+        for a in self.alerts.iter().filter(|a| a.token > 0).take(30) {
+            if let Some(ex) = a.exchange_code() {
+                cx.feed.sub(ex, a.token, FeedMode::MarketData);
+            }
+        }
         // Live prices for what matters on screen.
         let mut seen = HashSet::new();
         let open = self.orders.iter().filter(|r| r.is_open()).filter_map(|r| r.inst.as_ref());
@@ -259,50 +329,75 @@ impl OrdersView {
 
     /* ------------------------------------------------------------ selection */
 
-    /// Indices into `orders` shown on the current tab (empty on the GTT tab).
+    /// Indices into `orders` shown on the current tab. The All tab lists open orders first.
     fn visible(&self) -> Vec<usize> {
         let t = self.tab;
-        self.orders.iter().enumerate().filter(|(_, r)| t.takes(r)).map(|(i, _)| i).collect()
+        let mut v: Vec<usize> = self.orders.iter().enumerate().filter(|(_, r)| t.takes(r)).map(|(i, _)| i).collect();
+        if t == Tab::All {
+            v.sort_by_key(|i| !self.orders[*i].is_open());
+        }
+        v
     }
 
     fn len(&self) -> usize {
-        if self.tab == Tab::Gtt { self.gtts.len() } else { self.visible().len() }
+        self.orders.iter().filter(|r| self.tab.takes(r)).count()
     }
 
     fn count(&self, t: Tab) -> usize {
-        if t == Tab::Gtt { self.gtts.len() } else { self.orders.iter().filter(|r| t.takes(r)).count() }
+        self.orders.iter().filter(|r| t.takes(r)).count()
     }
 
     fn sel_idx(&self) -> usize {
         self.sel[self.tab.index()].min(self.len().saturating_sub(1))
     }
 
+    fn gtt_idx(&self) -> usize {
+        self.gsel.min(self.gtts.len().saturating_sub(1))
+    }
+
+    fn alert_idx(&self) -> usize {
+        self.asel.min(self.alerts.len().saturating_sub(1))
+    }
+
     fn current_order(&self) -> Option<&OrdRow> {
-        if self.tab == Tab::Gtt {
-            return None;
-        }
         let v = self.visible();
         v.get(self.sel_idx()).and_then(|i| self.orders.get(*i))
     }
 
     fn current_gtt(&self) -> Option<&GttRow> {
-        if self.tab == Tab::Gtt { self.gtts.get(self.sel_idx()) } else { None }
+        self.gtts.get(self.gtt_idx())
+    }
+
+    fn current_alert(&self) -> Option<&Alert> {
+        self.alerts.get(self.alert_idx())
     }
 
     fn key_at(&self, tab: Tab, idx: usize) -> Option<String> {
-        if tab == Tab::Gtt { self.gtts.get(idx).map(|g| g.id()) } else { self.orders.iter().filter(|r| tab.takes(r)).nth(idx).map(|r| r.key()) }
+        let mut v: Vec<&OrdRow> = self.orders.iter().filter(|r| tab.takes(r)).collect();
+        if tab == Tab::All {
+            v.sort_by_key(|r| !r.is_open());
+        }
+        v.get(idx).map(|r| r.key())
     }
 
-    /// Keep the cursor on the same row after the list changed.
+    /// Keep the cursors on the same rows after the lists changed.
     fn restore_sel(&mut self) {
         for t in Tab::ALL {
             let n = t.index();
             let Some(k) = self.sel_key[n].clone() else { continue };
-            let pos =
-                if t == Tab::Gtt { self.gtts.iter().position(|g| g.id() == k) } else { self.orders.iter().filter(|r| t.takes(r)).position(|r| r.key() == k) };
-            if let Some(p) = pos {
+            let mut v: Vec<&OrdRow> = self.orders.iter().filter(|r| t.takes(r)).collect();
+            if t == Tab::All {
+                v.sort_by_key(|r| !r.is_open());
+            }
+            if let Some(p) = v.iter().position(|r| r.key() == k) {
                 self.sel[n] = p;
             }
+        }
+        if let Some(p) = self.gsel_key.clone().and_then(|k| self.gtts.iter().position(|g| g.id() == k)) {
+            self.gsel = p;
+        }
+        if let Some(p) = self.asel_key.clone().and_then(|k| self.alerts.iter().position(|a| a.id == k)) {
+            self.asel = p;
         }
     }
 
@@ -317,13 +412,41 @@ impl OrdersView {
         self.sel_key[n] = self.key_at(self.tab, idx);
     }
 
+    fn set_gtt_sel(&mut self, idx: usize) {
+        let idx = idx.min(self.gtts.len().saturating_sub(1));
+        if self.gsel != idx {
+            self.gtt_scroll = 0;
+        }
+        self.gsel = idx;
+        self.gsel_key = self.gtts.get(idx).map(|g| g.id());
+    }
+
+    fn set_alert_sel(&mut self, idx: usize) {
+        let idx = idx.min(self.alerts.len().saturating_sub(1));
+        self.asel = idx;
+        self.asel_key = self.alerts.get(idx).map(|a| a.id.clone());
+    }
+
     fn mv(&mut self, delta: isize, cx: &mut Cx) {
         let cur = self.sel_idx() as isize;
         let next = (cur + delta).clamp(0, self.len().saturating_sub(1) as isize);
         self.set_sel(next as usize);
-        if let Some(i) = self.current_order().and_then(|r| r.inst.clone()).or_else(|| self.current_gtt().and_then(|g| g.inst.clone())) {
+        if let Some(i) = self.current_order().and_then(|r| r.inst.clone()) {
             cx.feed.sub_inst(&i, FeedMode::MarketData);
         }
+    }
+
+    fn mv_gtt(&mut self, delta: isize, cx: &mut Cx) {
+        let next = (self.gtt_idx() as isize + delta).clamp(0, self.gtts.len().saturating_sub(1) as isize);
+        self.set_gtt_sel(next as usize);
+        if let Some(i) = self.current_gtt().and_then(|g| g.inst.clone()) {
+            cx.feed.sub_inst(&i, FeedMode::MarketData);
+        }
+    }
+
+    fn mv_alert(&mut self, delta: isize) {
+        let next = (self.alert_idx() as isize + delta).clamp(0, self.alerts.len().saturating_sub(1) as isize);
+        self.set_alert_sel(next as usize);
     }
 
     fn set_tab(&mut self, t: Tab) {
@@ -364,9 +487,6 @@ impl OrdersView {
     }
 
     fn cancel_one(&mut self, cx: &mut Cx) {
-        if self.tab == Tab::Gtt {
-            return self.cancel_gtt(cx);
-        }
         let Some(o) = self.current_order().cloned() else { return };
         if !o.is_open() {
             cx.info("Only open orders can be cancelled");
@@ -393,10 +513,6 @@ impl OrdersView {
     }
 
     fn cancel_all(&mut self, cx: &mut Cx) {
-        if self.tab == Tab::Gtt {
-            cx.info("Select a GTT and press x to cancel it");
-            return;
-        }
         let open: Vec<&OrdRow> = self.orders.iter().filter(|r| r.is_open()).collect();
         if open.is_empty() {
             cx.info("No open orders to cancel");
@@ -438,9 +554,173 @@ impl OrdersView {
         cx.confirm("Cancel GTT", lines, false, move |cx| spawn_act(cx, text, vec![plan]));
     }
 
+    fn modify_gtt(&mut self, cx: &mut Cx) {
+        if cx.read_only {
+            cx.warn("Profile is read-only: GTT orders cannot be modified");
+            return;
+        }
+        let Some(g) = self.current_gtt().cloned() else { return };
+        if gtt_state(&g.status()) != "working" {
+            cx.info("Only active GTT orders can be modified");
+            return;
+        }
+        let Some(inst) = g.inst.clone() else {
+            cx.info("Instrument is still loading: try again in a moment");
+            self.reload_soon();
+            return;
+        };
+        let Some(cid) = Self::client_id(cx) else { return };
+        cx.open(Box::new(gtt_edit::GttEdit::new(g, inst, cid)));
+    }
+
+    fn alert_action(&mut self, pause: bool, cx: &mut Cx) {
+        if cx.read_only {
+            cx.warn(if pause { "Profile is read-only: alerts cannot be changed" } else { "Profile is read-only: alerts cannot be deleted" });
+            return;
+        }
+        let Some(a) = self.current_alert().cloned() else { return };
+        let Some(cid) = Self::client_id(cx) else { return };
+        let what = format!("{} {} {}", a.symbol, a.op(), crate::out::money(a.value, 2));
+        if pause {
+            let to_pause = !a.is_paused();
+            let plan = alerts::plan_pause(&cid, &a.raw_id, to_pause);
+            let (title, text) = if to_pause { ("Pause alert", format!("Alert paused: {what}")) } else { ("Resume alert", format!("Alert resumed: {what}")) };
+            cx.confirm(title, vec![what, format!("Alert {}", a.id)], false, move |cx| spawn_act(cx, text, vec![plan]));
+        } else {
+            let plan = alerts::plan_delete(&cid, &a.raw_id);
+            let text = format!("Alert deleted: {what}");
+            cx.confirm("Delete alert", vec![what, format!("Alert {}", a.id)], true, move |cx| spawn_act(cx, text, vec![plan]));
+        }
+    }
+
     fn toggle_detail(&mut self) {
         self.detail_focus = !self.detail_focus;
         self.detail_scroll = 0;
+    }
+}
+
+impl OrdersView {
+    /// Close an open detail view (Esc). True when something was closed.
+    fn close_detail(&mut self) -> bool {
+        match self.pane() {
+            Pane::Orders if self.detail_focus => {
+                self.toggle_detail();
+                true
+            }
+            Pane::Gtt if self.gtt_detail => {
+                self.gtt_detail = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn orders_key(&mut self, key: KeyEvent, cx: &mut Cx) -> bool {
+        let page = self.page.max(1) as isize;
+        if self.detail_focus {
+            match key.code {
+                KeyCode::Esc | KeyCode::Enter => self.toggle_detail(),
+                KeyCode::Down | KeyCode::Char('j') => self.detail_scroll = self.detail_scroll.saturating_add(1),
+                KeyCode::Up | KeyCode::Char('k') => self.detail_scroll = self.detail_scroll.saturating_sub(1),
+                KeyCode::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(8),
+                KeyCode::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(8),
+                KeyCode::Home | KeyCode::Char('g') => self.detail_scroll = 0,
+                KeyCode::Char(']') | KeyCode::Right => self.set_tab(self.tab.next()),
+                KeyCode::Char('[') | KeyCode::Left => self.set_tab(self.tab.prev()),
+                KeyCode::Char('r') => self.load(cx),
+                KeyCode::Char('m') => self.modify(cx),
+                KeyCode::Char('x') => self.cancel_one(cx),
+                KeyCode::Char('X') => self.cancel_all(cx),
+                _ => return false,
+            }
+            return true;
+        }
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') => self.mv(1, cx),
+            KeyCode::Up | KeyCode::Char('k') => self.mv(-1, cx),
+            KeyCode::PageDown => self.mv(page, cx),
+            KeyCode::PageUp => self.mv(-page, cx),
+            KeyCode::Home | KeyCode::Char('g') => self.mv(isize::MIN / 2, cx),
+            KeyCode::End | KeyCode::Char('G') => self.mv(isize::MAX / 2, cx),
+            KeyCode::Char(']') | KeyCode::Right | KeyCode::Char('l') => self.set_tab(self.tab.next()),
+            KeyCode::Char('[') | KeyCode::Left | KeyCode::Char('h') => self.set_tab(self.tab.prev()),
+            KeyCode::Enter => {
+                if self.len() > 0 {
+                    self.toggle_detail()
+                }
+            }
+            KeyCode::Char('r') => {
+                self.load(cx);
+                cx.info("Refreshing orders");
+            }
+            KeyCode::Char('m') => self.modify(cx),
+            KeyCode::Char('x') => self.cancel_one(cx),
+            KeyCode::Char('X') => self.cancel_all(cx),
+            _ => return false,
+        }
+        true
+    }
+
+    fn gtt_key(&mut self, key: KeyEvent, cx: &mut Cx) -> bool {
+        let page = self.gtt_page.max(1) as isize;
+        if self.gtt_detail {
+            match key.code {
+                KeyCode::Enter => self.gtt_detail = false,
+                KeyCode::Down | KeyCode::Char('j') => self.gtt_scroll = self.gtt_scroll.saturating_add(1),
+                KeyCode::Up | KeyCode::Char('k') => self.gtt_scroll = self.gtt_scroll.saturating_sub(1),
+                KeyCode::PageDown => self.gtt_scroll = self.gtt_scroll.saturating_add(8),
+                KeyCode::PageUp => self.gtt_scroll = self.gtt_scroll.saturating_sub(8),
+                KeyCode::Home | KeyCode::Char('g') => self.gtt_scroll = 0,
+                KeyCode::Char('m') => self.modify_gtt(cx),
+                KeyCode::Char('x') => self.cancel_gtt(cx),
+                KeyCode::Char('r') => self.load(cx),
+                _ => return false,
+            }
+            return true;
+        }
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') => self.mv_gtt(1, cx),
+            KeyCode::Up | KeyCode::Char('k') => self.mv_gtt(-1, cx),
+            KeyCode::PageDown => self.mv_gtt(page, cx),
+            KeyCode::PageUp => self.mv_gtt(-page, cx),
+            KeyCode::Home | KeyCode::Char('g') => self.mv_gtt(isize::MIN / 2, cx),
+            KeyCode::End | KeyCode::Char('G') => self.mv_gtt(isize::MAX / 2, cx),
+            KeyCode::Enter => {
+                if !self.gtts.is_empty() {
+                    self.gtt_detail = true;
+                    self.gtt_scroll = 0;
+                }
+            }
+            KeyCode::Char('m') => self.modify_gtt(cx),
+            KeyCode::Char('x') => self.cancel_gtt(cx),
+            KeyCode::Char('X') => cx.info("Select a GTT and press x to cancel it"),
+            KeyCode::Char('r') => {
+                self.load(cx);
+                cx.info("Refreshing orders");
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn alerts_key(&mut self, key: KeyEvent, cx: &mut Cx) -> bool {
+        let page = self.alert_page.max(1) as isize;
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') => self.mv_alert(1),
+            KeyCode::Up | KeyCode::Char('k') => self.mv_alert(-1),
+            KeyCode::PageDown => self.mv_alert(page),
+            KeyCode::PageUp => self.mv_alert(-page),
+            KeyCode::Home | KeyCode::Char('g') => self.mv_alert(isize::MIN / 2),
+            KeyCode::End | KeyCode::Char('G') => self.mv_alert(isize::MAX / 2),
+            KeyCode::Char('p') => self.alert_action(true, cx),
+            KeyCode::Char('d') => self.alert_action(false, cx),
+            KeyCode::Char('r') => {
+                self.load(cx);
+                cx.info("Refreshing alerts");
+            }
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -488,6 +768,7 @@ impl View for OrdersView {
         self.loaded = false;
         self.orders.clear();
         self.gtts.clear();
+        self.alerts.clear();
         self.error = None;
         self.load(cx);
     }
@@ -548,88 +829,106 @@ impl View for OrdersView {
         if key.modifiers.contains(KeyModifiers::CONTROL) || key.modifiers.contains(KeyModifiers::ALT) {
             return false;
         }
-        let page = self.page.max(1) as isize;
-        if self.detail_focus {
-            match key.code {
-                KeyCode::Esc | KeyCode::Enter => self.toggle_detail(),
-                KeyCode::Down | KeyCode::Char('j') => self.detail_scroll = self.detail_scroll.saturating_add(1),
-                KeyCode::Up | KeyCode::Char('k') => self.detail_scroll = self.detail_scroll.saturating_sub(1),
-                KeyCode::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(8),
-                KeyCode::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(8),
-                KeyCode::Home | KeyCode::Char('g') => self.detail_scroll = 0,
-                KeyCode::Tab | KeyCode::Char(']') | KeyCode::Right => self.set_tab(self.tab.next()),
-                KeyCode::BackTab | KeyCode::Char('[') | KeyCode::Left => self.set_tab(self.tab.prev()),
-                KeyCode::Char('r') => self.load(cx),
-                KeyCode::Char('m') => self.modify(cx),
-                KeyCode::Char('x') => self.cancel_one(cx),
-                KeyCode::Char('X') => self.cancel_all(cx),
-                _ => return false,
-            }
+        if self.board.dividers {
+            return self.board.on_key(key);
+        }
+        if key.code == KeyCode::Esc && self.close_detail() {
             return true;
         }
         match key.code {
-            KeyCode::Down | KeyCode::Char('j') => self.mv(1, cx),
-            KeyCode::Up | KeyCode::Char('k') => self.mv(-1, cx),
-            KeyCode::PageDown => self.mv(page, cx),
-            KeyCode::PageUp => self.mv(-page, cx),
-            KeyCode::Home | KeyCode::Char('g') => self.mv(isize::MIN / 2, cx),
-            KeyCode::End | KeyCode::Char('G') => self.mv(isize::MAX / 2, cx),
-            KeyCode::Tab | KeyCode::Char(']') | KeyCode::Right | KeyCode::Char('l') => self.set_tab(self.tab.next()),
-            KeyCode::BackTab | KeyCode::Char('[') | KeyCode::Left | KeyCode::Char('h') => self.set_tab(self.tab.prev()),
-            KeyCode::Enter => {
-                if self.len() > 0 {
-                    self.toggle_detail()
-                }
+            KeyCode::Tab => {
+                self.board.next_pane();
+                return true;
             }
-            KeyCode::Char('r') => {
-                self.load(cx);
-                cx.info("Refreshing orders");
+            KeyCode::BackTab => {
+                self.board.prev_pane();
+                return true;
             }
-            KeyCode::Char('m') => self.modify(cx),
-            KeyCode::Char('x') => self.cancel_one(cx),
-            KeyCode::Char('X') => self.cancel_all(cx),
-            _ => return false,
+            _ => {}
         }
-        true
+        if self.board.on_key(key) {
+            return true;
+        }
+        match self.pane() {
+            Pane::Orders => self.orders_key(key, cx),
+            Pane::Gtt => self.gtt_key(key, cx),
+            Pane::Alerts => self.alerts_key(key, cx),
+        }
     }
 
     fn on_mouse(&mut self, m: MouseEvent, _area: Rect, cx: &mut Cx) -> bool {
-        let inside = |r: Rect| m.column >= r.x && m.column < r.x + r.width && m.row >= r.y && m.row < r.y + r.height;
+        if self.board.on_mouse(m) {
+            return true;
+        }
+        let inside = |r: Rect| r.width > 0 && m.column >= r.x && m.column < r.x + r.width && m.row >= r.y && m.row < r.y + r.height;
+        let over = [Pane::Orders, Pane::Gtt, Pane::Alerts].into_iter().enumerate().find(|(i, _)| inside(self.pane_rects[*i]));
         match m.kind {
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-                let d = if matches!(m.kind, MouseEventKind::ScrollDown) { 1 } else { -1 };
-                if inside(self.detail_rect) && self.detail_rect.width > 0 {
-                    self.detail_scroll = if d > 0 { self.detail_scroll.saturating_add(2) } else { self.detail_scroll.saturating_sub(2) };
-                } else if inside(self.body) {
-                    self.mv(d * 3, cx);
-                } else {
-                    return false;
+                let d: isize = if matches!(m.kind, MouseEventKind::ScrollDown) { 1 } else { -1 };
+                match over.map(|o| o.1) {
+                    Some(Pane::Orders) => {
+                        if inside(self.detail_rect) || self.detail_focus {
+                            self.detail_scroll = if d > 0 { self.detail_scroll.saturating_add(2) } else { self.detail_scroll.saturating_sub(2) };
+                        } else {
+                            self.mv(d * 3, cx);
+                        }
+                    }
+                    Some(Pane::Gtt) => {
+                        if self.gtt_detail {
+                            self.gtt_scroll = if d > 0 { self.gtt_scroll.saturating_add(2) } else { self.gtt_scroll.saturating_sub(2) };
+                        } else {
+                            self.mv_gtt(d * 3, cx);
+                        }
+                    }
+                    Some(Pane::Alerts) => self.mv_alert(d * 3),
+                    None => return false,
                 }
                 true
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                if let Some((_, t)) = self.tab_rects.iter().find(|(r, _)| inside(*r)).copied() {
-                    self.set_tab(t);
-                    return true;
-                }
-                if self.detail_rect.width > 0 && inside(self.detail_rect) {
-                    self.detail_focus = true;
-                    return true;
-                }
-                if inside(self.body) {
-                    let row = (m.row - self.body.y) as usize;
-                    let idx = self.top[self.tab.index()] + row;
-                    if idx < self.len() {
-                        let again = idx == self.sel_idx() && !self.detail_focus;
-                        self.detail_focus = false;
-                        self.set_sel(idx);
-                        if again && self.detail_rect.width == 0 {
-                            self.toggle_detail();
+                let Some((i, pane)) = over else { return false };
+                self.board.focus = i;
+                match pane {
+                    Pane::Orders => {
+                        if let Some((_, t)) = self.tab_rects.iter().find(|(r, _)| inside(*r)).copied() {
+                            self.set_tab(t);
+                        } else if inside(self.detail_rect) {
+                            self.detail_focus = true;
+                        } else if inside(self.body) {
+                            let idx = self.top[self.tab.index()] + (m.row - self.body.y) as usize;
+                            if idx < self.len() {
+                                let again = idx == self.sel_idx() && !self.detail_focus;
+                                self.detail_focus = false;
+                                self.set_sel(idx);
+                                if again && self.detail_rect.width == 0 {
+                                    self.toggle_detail();
+                                }
+                            }
                         }
                     }
-                    return true;
+                    Pane::Gtt => {
+                        if inside(self.gtt_body) && !self.gtt_detail {
+                            let idx = self.gtop + (m.row - self.gtt_body.y) as usize;
+                            if idx < self.gtts.len() {
+                                let again = idx == self.gtt_idx();
+                                self.set_gtt_sel(idx);
+                                if again {
+                                    self.gtt_detail = true;
+                                    self.gtt_scroll = 0;
+                                }
+                            }
+                        }
+                    }
+                    Pane::Alerts => {
+                        if inside(self.alert_body) {
+                            let idx = self.atop + (m.row - self.alert_body.y) as usize;
+                            if idx < self.alerts.len() {
+                                self.set_alert_sel(idx);
+                            }
+                        }
+                    }
                 }
-                false
+                true
             }
             _ => false,
         }
@@ -642,19 +941,53 @@ impl View for OrdersView {
     }
 
     fn selected(&self) -> Option<Instrument> {
-        self.current_order().and_then(|r| r.inst.clone()).or_else(|| self.current_gtt().and_then(|g| g.inst.clone()))
+        match self.pane() {
+            Pane::Orders => self.current_order().and_then(|r| r.inst.clone()),
+            Pane::Gtt => self.current_gtt().and_then(|g| g.inst.clone()),
+            Pane::Alerts => None,
+        }
     }
 
     fn hints(&self) -> Vec<(&'static str, &'static str)> {
-        let mut h = vec![("Tab/[ ]", "tabs"), ("j/k", "move"), ("Enter", "detail")];
-        if self.tab == Tab::Gtt {
-            h.push(if self.ro { ("x", "cancel GTT · read-only") } else { ("x", "cancel GTT") });
-        } else if self.ro {
-            h.push(("m x X", "read-only"));
-        } else {
-            h.extend([("m", "modify"), ("x", "cancel"), ("X", "cancel all")]);
+        let mut h = vec![("Tab", "pane")];
+        match self.pane() {
+            Pane::Orders => {
+                if self.detail_focus {
+                    h.extend([("j/k", "scroll"), ("Esc", "back")]);
+                } else {
+                    h.extend([("j/k", "move"), ("[ ]", "tabs"), ("Enter", "detail")]);
+                }
+                if self.ro {
+                    h.push(("m x X", "read-only"));
+                } else {
+                    h.extend([("m", "modify"), ("x", "cancel"), ("X", "cancel all")]);
+                }
+                h.extend([("c", "chart"), ("r", "refresh")]);
+            }
+            Pane::Gtt => {
+                if self.gtt_detail {
+                    h.extend([("j/k", "scroll"), ("Esc", "back")]);
+                } else {
+                    h.extend([("j/k", "move"), ("Enter", "detail")]);
+                }
+                if self.ro {
+                    h.push(("m x", "read-only"));
+                } else {
+                    h.extend([("m", "modify GTT"), ("x", "cancel GTT")]);
+                }
+                h.extend([("c", "chart"), ("r", "refresh")]);
+            }
+            Pane::Alerts => {
+                h.push(("j/k", "move"));
+                if self.ro {
+                    h.push(("p d", "read-only"));
+                } else {
+                    h.extend([("p", "pause/resume"), ("d", "delete")]);
+                }
+                h.push(("r", "refresh"));
+            }
         }
-        h.extend([("c", "chart"), ("r", "refresh")]);
+        h.extend(Board::HINTS);
         h
     }
 }

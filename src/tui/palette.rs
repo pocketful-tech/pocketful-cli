@@ -61,6 +61,7 @@ pub(crate) enum Cmd {
     Theme(&'static str),
     ThemePicker,
     Reload,
+    SignIn,
     SignOut,
     Quit,
 }
@@ -82,6 +83,7 @@ pub(crate) fn all_commands() -> Vec<Command> {
     }
     v.push(Command { label: "Choose theme...".into(), hint: "t".into(), cmd: Cmd::ThemePicker });
     v.push(Command { label: "Reload session".into(), hint: String::new(), cmd: Cmd::Reload });
+    v.push(Command { label: "Sign in".into(), hint: String::new(), cmd: Cmd::SignIn });
     v.push(Command { label: "Sign out".into(), hint: String::new(), cmd: Cmd::SignOut });
     v.push(Command { label: "Quit".into(), hint: "q".into(), cmd: Cmd::Quit });
     v
@@ -369,6 +371,7 @@ fn run_command(cmd: Cmd, cx: &mut Cx) {
             cx.reload_session();
             cx.close_modal();
         }
+        Cmd::SignIn => crate::tui::login::open_login(cx),
         Cmd::SignOut => sign_out(cx),
         Cmd::Quit => cx.quit(),
     }

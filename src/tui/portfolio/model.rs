@@ -110,6 +110,18 @@ pub fn sort_positions(items: &mut [PosItem]) {
     items.sort_by(|a, b| (!a.is_open()).cmp(&!b.is_open()).then_with(|| a.symbol.cmp(&b.symbol)).then_with(|| a.product.cmp(&b.product)));
 }
 
+/// Display order of positions (indices into `items`). Grouped: by product, open before closed within a product.
+pub fn pos_order(items: &[PosItem], grouped: bool) -> Vec<usize> {
+    let mut o: Vec<usize> = (0..items.len()).collect();
+    if grouped {
+        o.sort_by(|a, b| {
+            let (x, y) = (&items[*a], &items[*b]);
+            x.product.cmp(&y.product).then_with(|| (!x.is_open()).cmp(&!y.is_open())).then_with(|| a.cmp(b))
+        });
+    }
+    o
+}
+
 /* ---------------------------------------------------------------- holdings */
 
 /// A holding re-priced with the live LTP.
@@ -340,6 +352,17 @@ mod tests {
         assert!((opt.mtm(None) - 731.25).abs() < 1e-6);
         let infy = v.iter().find(|p| p.symbol == "INFY-EQ").unwrap();
         assert_eq!(infy.mtm(None), 600.0);
+    }
+
+    #[test]
+    fn positions_group_by_product() {
+        let v = position_items(); // RELIANCE MIS, NIFTY NRML, TCS CNC, INFY MIS (closed)
+        assert_eq!(pos_order(&v, false), vec![0, 1, 2, 3]);
+        let o = pos_order(&v, true);
+        let prods: Vec<&str> = o.iter().map(|i| v[*i].product.as_str()).collect();
+        assert_eq!(prods, ["CNC", "MIS", "MIS", "NRML"]);
+        // within MIS the open position comes first
+        assert!(v[o[1]].is_open() && !v[o[2]].is_open());
     }
 
     #[test]

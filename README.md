@@ -15,7 +15,7 @@
 
 ```sh
 pf login --read-only           # sign in without the power to trade
-pf                             # full-screen terminal: market, chart, option chain, portfolio, orders
+pf                             # full-screen terminal: overview, market, chart, option chain, portfolio, orders, IPOs
 pf buy RELIANCE 10 --dry-run   # see the exact request, send nothing
 ```
 
@@ -36,7 +36,7 @@ pf buy RELIANCE 10 --dry-run   # see the exact request, send nothing
 
 | | |
 | --- | --- |
-| **Full-screen terminal** | Market, Chart, Option chain, Portfolio and Orders, built on [ratatui](https://ratatui.rs). Keyboard and mouse. Six themes. |
+| **Full-screen terminal** | Seven workspaces (Overview, Market, Chart, Option chain, Portfolio, Orders, IPO), each a board of panes you can focus, zoom and resize. Built on [ratatui](https://ratatui.rs). Keyboard and mouse. Six themes. |
 | **Live data** | WebSocket market feed. Prices tick in place, the chart's last candle moves, and option chains show live IV and delta. The header shows whether the feed is live, idle or down. |
 | **Safe orders** | Every write passes one gate: read-only profiles, `--dry-run`, a `Send? [y/N]` prompt that defaults to No, and no automatic retries. |
 | **Built for scripts** | `--json` on every command, NDJSON for live streams, CSV for history, stable exit codes. Data goes to stdout and everything else to stderr. |
@@ -98,14 +98,17 @@ Press `?` in the terminal to see the keys for the current screen.
 
 | Key | Action |
 | --- | --- |
-| `1` to `5` | Market, Chart, Option chain, Portfolio, Orders |
+| `1` to `7` | Overview, Market, Chart, Option chain, Portfolio, Orders, IPO |
+| `Tab` / `Shift-Tab` | Focus the next / previous pane |
+| `z` | Zoom the focused pane (`Esc` or `z` restores it) |
+| `=` | Resize panes: arrows move a divider, `Esc` ends. You can also drag a divider with the mouse |
 | `/` or `Ctrl-K` | Search instruments and commands |
 | `b` / `s` | Buy / sell the selected instrument |
 | `c` / `o` | Chart / option chain of the selected instrument |
-| `Enter` | Open the selected row in Chart (Market) |
+| `Enter` | Open the selected row in Chart |
 | `[` `]` | Previous / next list, expiry or tab |
 | `,` `.` | Previous / next chart interval |
-| `+` `-` | Zoom the chart |
+| `+` `-` | Zoom a chart |
 | `t` | Theme picker (also in search: type "theme") |
 | `q` or `Ctrl-C` | Quit |
 

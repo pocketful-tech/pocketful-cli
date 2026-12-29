@@ -90,6 +90,7 @@ fn loaded_view() -> OrdersView {
             GttRow::new(r, inst)
         })
         .collect();
+    v.alerts = alerts::parse(&serde_json::from_str::<Value>(crate::alerts::SAMPLE_FOR_TESTS).unwrap());
     v.loaded = true;
     v.last_ok = Some(Instant::now());
     v.last_render = Some(Instant::now());
@@ -117,7 +118,7 @@ fn tabs_filter_and_count() {
     assert_eq!(v.count(Tab::Open), 4, "INFY, SBIN partial, ITC AMO, HDFCBANK cover");
     assert_eq!(v.count(Tab::Executed), 3, "complete, rejected, cancelled");
     assert_eq!(v.count(Tab::Trades), 2, "TCS and the partial SBIN fill");
-    assert_eq!(v.count(Tab::Gtt), 2);
+    assert_eq!(v.gtts.len(), 2);
 }
 
 #[test]
@@ -139,6 +140,19 @@ fn status_mapping() {
     assert_eq!(gtt_state("Active"), "working");
     assert_eq!(gtt_state("Triggered"), "filled");
     assert_eq!(gtt_state("Cancelled"), "cancelled");
+}
+
+#[test]
+fn all_tab_lists_open_orders_first() {
+    let mut v = loaded_view();
+    v.set_tab(Tab::All);
+    let vis = v.visible();
+    let flags: Vec<bool> = vis.iter().map(|i| v.orders[*i].is_open()).collect();
+    assert_eq!(flags.iter().filter(|o| **o).count(), 4);
+    assert!(flags.windows(2).all(|w| w[0] >= w[1]), "open rows come first: {flags:?}");
+    // The cursor key follows the same order.
+    v.set_sel(5);
+    assert_eq!(v.current_order().map(|r| r.key()), v.sel_key[Tab::All.index()]);
 }
 
 #[test]
@@ -253,7 +267,7 @@ fn executed_order_cannot_be_cancelled() {
 fn gtt_cancel_confirm() {
     let mut v = loaded_view();
     let mut cx = signed_in();
-    v.set_tab(Tab::Gtt);
+    v.board.focus = 1;
     v.on_key(key(KeyCode::Char('x')), &mut cx);
     assert!(cx.req_modal.is_some());
 }
@@ -262,7 +276,7 @@ fn gtt_cancel_confirm() {
 fn keys_switch_tabs_and_move() {
     let mut v = loaded_view();
     let mut cx = signed_in();
-    assert!(v.on_key(key(KeyCode::Tab), &mut cx));
+    assert!(v.on_key(key(KeyCode::Char(']')), &mut cx));
     assert_eq!(v.tab, Tab::Executed);
     assert!(v.on_key(key(KeyCode::Char('[')), &mut cx));
     assert_eq!(v.tab, Tab::Open);
@@ -271,7 +285,7 @@ fn keys_switch_tabs_and_move() {
     v.on_key(key(KeyCode::Char('g')), &mut cx);
     assert_eq!(v.sel_idx(), 0);
     assert!(v.selected().is_some(), "selected instrument for c / b / s");
-    assert!(!v.on_key(key(KeyCode::Char('z')), &mut cx));
+    assert!(!v.on_key(key(KeyCode::Char('w')), &mut cx));
 }
 
 #[test]
@@ -299,10 +313,25 @@ fn draw(v: &mut OrdersView, cx: &Cx, w: u16, h: u16) -> String {
     snapshot(w, h, |f| v.render(f, Rect::new(0, 0, w, h), cx))
 }
 
+/// Draw like the shell does: header row above, footer row below.
+fn draw_screen(v: &mut OrdersView, cx: &Cx, w: u16, h: u16) -> (String, Rect) {
+    let body = Rect::new(0, 1, w, h.saturating_sub(2));
+    (snapshot(w, h, |f| v.render(f, body, cx)), body)
+}
+
+/// A board with split ids no other test touches (sizes persist in a process-wide map).
+fn private_board(v: &mut OrdersView, tag: &'static str) {
+    let ids: [&'static str; 2] = match tag {
+        "drag" => ["orders.t.drag.main", "orders.t.drag.right"],
+        _ => ["orders.t.keys.main", "orders.t.keys.right"],
+    };
+    v.board = Board::new(3, vec![Split::new(ids[0], Dir::H, 62), Split::new(ids[1], Dir::V, 55)]);
+}
+
 #[test]
 fn snapshots_every_tab_and_size() {
     let print = std::env::var("PF_SNAPSHOT").is_ok();
-    for (w, h) in [(160u16, 45u16), (120, 32), (80, 24)] {
+    for (w, h) in [(160u16, 45u16), (100, 30)] {
         for tab in Tab::ALL {
             let mut v = loaded_view();
             let cx = signed_in();
@@ -312,15 +341,263 @@ fn snapshots_every_tab_and_size() {
                 println!("===== {} {w}x{h} =====\n{out}", tab.label());
             }
             assert!(out.contains("Orders"), "panel title");
+            assert!(out.contains("GTT") && out.contains("Price alerts"), "all three panes\n{out}");
             assert!(out.contains(&format!("{} {}", tab.label(), v.count(tab))), "tab label with count");
             match tab {
-                Tab::Gtt => assert!(out.contains("INFY"), "{out}"),
                 Tab::Open | Tab::All => assert!(out.contains("INFY"), "{out}"),
                 Tab::Executed => assert!(out.contains("TCS"), "{out}"),
                 Tab::Trades => assert!(out.contains("SBIN"), "{out}"),
             }
         }
     }
+}
+
+fn rects_disjoint(v: &OrdersView) {
+    let r = v.pane_rects;
+    for i in 0..3 {
+        for j in (i + 1)..3 {
+            assert!(!r[i].intersects(r[j]) || r[i].is_empty() || r[j].is_empty(), "panes {i} and {j} overlap: {:?} {:?}", r[i], r[j]);
+        }
+    }
+}
+
+#[test]
+fn layout_160x45_shows_every_pane_with_data() {
+    let mut v = loaded_view();
+    let cx = signed_in();
+    let (out, area) = draw_screen(&mut v, &cx, 160, 45);
+    rects_disjoint(&v);
+    assert!(v.pane_rects.iter().all(|r| area.contains(r.as_position()) && !r.is_empty()));
+    assert_eq!(v.pane_rects[0].x, 0);
+    assert_eq!(v.pane_rects[0].y, 1);
+    assert!(v.pane_rects[1].x > 60 && v.pane_rects[1].x == v.pane_rects[2].x, "GTT over alerts on the right");
+    assert!(v.pane_rects[1].y < v.pane_rects[2].y);
+    assert!(v.detail_rect.width > 0, "order detail strip fits");
+    // GTT pane: status, trigger and live LTP; alerts: symbol, condition, price, status.
+    assert!(out.contains("ACTIVE") && out.contains("1,455.00") && out.contains("1,512.30"), "{out}");
+    assert!(out.contains("ACME") && out.contains("above") && out.contains("292.00") && out.contains("RUNNING"), "{out}");
+    assert!(out.contains("PAUSED"), "{out}");
+    if std::env::var("PF_SNAPSHOT").is_ok() {
+        println!("===== board 160x45 =====\n{out}");
+    }
+    if let Some(p) = std::env::var_os("PF_SNAPSHOT_FILE") {
+        std::fs::write(p, &out).unwrap();
+    }
+}
+
+#[test]
+fn layout_100x30_degrades_cleanly() {
+    let mut v = loaded_view();
+    let cx = signed_in();
+    let (out, _) = draw_screen(&mut v, &cx, 100, 30);
+    rects_disjoint(&v);
+    assert!(v.pane_rects.iter().all(|r| !r.is_empty()));
+    assert_eq!(v.detail_rect.width, 0, "no room for the detail strip: Enter opens it full pane");
+    assert!(out.contains("INFY") && out.contains("ACME"), "{out}");
+    for line in out.lines() {
+        assert!(line.chars().count() <= 100);
+    }
+    if std::env::var("PF_SNAPSHOT").is_ok() {
+        println!("===== board 100x30 =====\n{out}");
+    }
+}
+
+#[test]
+fn tab_and_click_move_focus_and_hints_follow() {
+    let mut v = loaded_view();
+    let mut cx = signed_in();
+    assert_eq!(v.pane(), Pane::Orders);
+    let h = |v: &OrdersView| v.hints().iter().map(|(k, a)| format!("{k} {a}")).collect::<Vec<_>>().join("|");
+    assert!(h(&v).contains("m modify") && h(&v).contains("cancel all"));
+    assert!(v.on_key(key(KeyCode::Tab), &mut cx));
+    assert_eq!(v.pane(), Pane::Gtt);
+    assert!(h(&v).contains("modify GTT") && !h(&v).contains("cancel all"));
+    v.on_key(key(KeyCode::Tab), &mut cx);
+    assert_eq!(v.pane(), Pane::Alerts);
+    assert!(h(&v).contains("pause/resume") && h(&v).contains("delete"));
+    assert!(h(&v).contains("z zoom"), "shared board keys");
+    v.on_key(key(KeyCode::Tab), &mut cx);
+    assert_eq!(v.pane(), Pane::Orders, "wraps");
+    v.on_key(key(KeyCode::BackTab), &mut cx);
+    assert_eq!(v.pane(), Pane::Alerts);
+    // A click inside the GTT pane focuses it and selects the row.
+    let _ = draw(&mut v, &cx, 160, 45);
+    let b = v.gtt_body;
+    let click = |c: u16, row: u16| MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: c, row, modifiers: KeyModifiers::NONE };
+    assert!(v.on_mouse(click(b.x + 3, b.y + 1), Rect::default(), &mut cx));
+    assert_eq!(v.pane(), Pane::Gtt);
+    assert_eq!(v.gtt_idx(), 1);
+    let a = v.alert_body;
+    assert!(v.on_mouse(click(a.x + 3, a.y + 1), Rect::default(), &mut cx));
+    assert_eq!((v.pane(), v.alert_idx()), (Pane::Alerts, 1));
+    let o = v.body;
+    assert!(v.on_mouse(click(o.x + 3, o.y), Rect::default(), &mut cx));
+    assert_eq!(v.pane(), Pane::Orders);
+}
+
+#[test]
+fn keys_route_to_the_focused_pane() {
+    let mut cx = signed_in();
+    // x cancels an order in Orders, a GTT in the GTT pane, and does nothing in Alerts.
+    let mut v = loaded_view();
+    v.on_key(key(KeyCode::Char('x')), &mut cx);
+    assert!(cx.req_modal.is_some());
+    cx.req_modal = None;
+    v.on_key(key(KeyCode::Tab), &mut cx);
+    v.on_key(key(KeyCode::Char('j')), &mut cx);
+    assert_eq!((v.gtt_idx(), v.sel_idx()), (1, 0), "j moves the GTT cursor, not the orders one");
+    v.on_key(key(KeyCode::Tab), &mut cx);
+    assert!(!v.on_key(key(KeyCode::Char('x')), &mut cx));
+    assert!(cx.req_modal.is_none());
+    // d asks before deleting an alert; it is ignored in the other panes.
+    v.on_key(key(KeyCode::Char('d')), &mut cx);
+    assert!(cx.req_modal.is_some(), "delete alert asks first");
+    cx.req_modal = None;
+    v.board.focus = 0;
+    assert!(!v.on_key(key(KeyCode::Char('d')), &mut cx));
+    assert!(cx.req_modal.is_none());
+    // Tab no longer switches the order tabs.
+    assert_eq!(v.tab, Tab::Open);
+}
+
+#[test]
+fn alert_writes_go_through_the_gate() {
+    let mut v = loaded_view();
+    v.board.focus = 2;
+    let mut cx = signed_in();
+    v.on_key(key(KeyCode::Char('p')), &mut cx);
+    assert!(cx.req_modal.is_some(), "pause asks first");
+    cx.req_modal = None;
+    cx.read_only = true;
+    for k in ['p', 'd'] {
+        v.on_key(key(KeyCode::Char(k)), &mut cx);
+        assert!(cx.req_modal.is_none(), "read-only refuses {k}");
+    }
+    assert!(cx.toasts.iter().any(|t| t.text.contains("read-only")));
+    v.board.focus = 1;
+    v.on_key(key(KeyCode::Char('m')), &mut cx);
+    assert!(cx.req_modal.is_none(), "GTT modify refuses on read-only");
+}
+
+#[test]
+fn zoom_and_resize_keys() {
+    let mut v = loaded_view();
+    private_board(&mut v, "keys");
+    let mut cx = signed_in();
+    v.board.focus = 1;
+    assert!(v.on_key(key(KeyCode::Char('z')), &mut cx));
+    let out = draw(&mut v, &cx, 160, 45);
+    assert_eq!(v.pane_rects[1], Rect::new(0, 0, 160, 45), "focused pane fills the board");
+    assert!(v.pane_rects[0].is_empty() && v.pane_rects[2].is_empty());
+    assert!(out.contains("GTT") && !out.contains("Price alerts"), "{out}");
+    assert!(v.on_key(key(KeyCode::Esc), &mut cx));
+    assert!(!v.board.zoom);
+    // = enters divider mode: arrows resize, Esc leaves.
+    let _ = draw(&mut v, &cx, 160, 45);
+    let w0 = v.pane_rects[0].width;
+    assert!(v.on_key(key(KeyCode::Char('=')), &mut cx));
+    v.board.sel = 0;
+    assert!(v.on_key(key(KeyCode::Right), &mut cx));
+    let _ = draw(&mut v, &cx, 160, 45);
+    assert!(v.pane_rects[0].width > w0);
+    assert!(v.on_key(key(KeyCode::Esc), &mut cx));
+    assert!(!v.board.dividers);
+}
+
+#[test]
+fn dragging_the_divider_resizes_panes() {
+    let mut v = loaded_view();
+    private_board(&mut v, "drag");
+    let mut cx = signed_in();
+    let _ = draw(&mut v, &cx, 160, 45);
+    let x = v.pane_rects[1].x; // the divider is the touching border column pair
+    let ev = |kind, c, r| MouseEvent { kind, column: c, row: r, modifiers: KeyModifiers::NONE };
+    assert!(v.on_mouse(ev(MouseEventKind::Down(MouseButton::Left), x, 10), Rect::default(), &mut cx));
+    assert!(v.on_mouse(ev(MouseEventKind::Drag(MouseButton::Left), 40, 10), Rect::default(), &mut cx));
+    assert!(v.on_mouse(ev(MouseEventKind::Up(MouseButton::Left), 40, 10), Rect::default(), &mut cx));
+    let _ = draw(&mut v, &cx, 160, 45);
+    assert!(v.pane_rects[0].width < 50, "left pane shrank: {:?}", v.pane_rects);
+}
+
+#[test]
+fn gtt_modify_dialog_builds_the_request_with_fakes() {
+    use crate::tui::core::Modal;
+    let v = loaded_view();
+    let g = v.gtts[0].clone();
+    let inst = g.inst.clone().unwrap();
+    let mut m = gtt_edit::GttEdit::new(g, inst, "ABC123".into());
+    let plan = m.plan().unwrap();
+    assert_eq!(plan.path, "v1/orderapis/modifyGTTOrder");
+    let b = plan.body.clone().unwrap();
+    assert_eq!((b["id"].as_str(), b["actionType"].as_str()), (Some("g-1"), Some("single_order")));
+    assert_eq!(b["order"]["triggerPrice"], json!(1455));
+    // Typing replaces the prefilled trigger; Enter closes the dialog and asks for confirmation.
+    let mut cx = signed_in();
+    m.on_key(key(KeyCode::Tab), &mut cx);
+    for c in "1460".chars() {
+        m.on_key(key(KeyCode::Char(c)), &mut cx);
+    }
+    assert_eq!(m.plan().unwrap().body.unwrap()["order"]["triggerPrice"], json!(1460));
+    m.on_key(key(KeyCode::Enter), &mut cx);
+    assert!(cx.req_close_modal && cx.req_modal.is_some(), "confirm replaces the editor");
+    // Bad input stays in the dialog with a message.
+    let mut cx = signed_in();
+    for _ in 0..4 {
+        m.on_key(key(KeyCode::Backspace), &mut cx);
+    }
+    m.on_key(key(KeyCode::Enter), &mut cx);
+    assert!(cx.req_modal.is_none() && !cx.req_close_modal, "nothing sent on bad input");
+    assert!(m.error.as_deref().is_some_and(|e| e.contains("positive number")));
+    // OCO shows the stop-loss fields.
+    let g2 = v.gtts[1].clone();
+    let inst2 = g2.inst.clone().unwrap();
+    let m2 = gtt_edit::GttEdit::new(g2, inst2, "ABC123".into());
+    assert_eq!(m2.plan().unwrap().body.unwrap()["order"]["slTriggerPrice"], json!(3310));
+}
+
+#[test]
+fn gtt_modify_needs_an_active_gtt_and_asks_first() {
+    let mut cx = signed_in();
+    let mut v = loaded_view();
+    v.board.focus = 1;
+    v.on_key(key(KeyCode::Char('m')), &mut cx);
+    assert!(cx.req_modal.is_some(), "active GTT opens the editor");
+    cx.req_modal = None;
+    v.on_key(key(KeyCode::Char('j')), &mut cx); // the second one is triggered
+    v.on_key(key(KeyCode::Char('m')), &mut cx);
+    assert!(cx.req_modal.is_none());
+    assert!(cx.toasts.iter().any(|t| t.text.contains("Only active")));
+}
+
+#[test]
+fn esc_closes_detail_before_zoom() {
+    let mut v = loaded_view();
+    let mut cx = signed_in();
+    v.board.focus = 1;
+    v.on_key(key(KeyCode::Enter), &mut cx);
+    assert!(v.gtt_detail);
+    let out = draw(&mut v, &cx, 160, 45);
+    assert!(out.contains("GTT id"), "{out}");
+    v.on_key(key(KeyCode::Char('z')), &mut cx);
+    v.on_key(key(KeyCode::Esc), &mut cx);
+    assert!(!v.gtt_detail && v.board.zoom, "first Esc closes the detail");
+    v.on_key(key(KeyCode::Esc), &mut cx);
+    assert!(!v.board.zoom);
+}
+
+#[test]
+fn alert_and_gtt_error_states() {
+    let cx = signed_in();
+    let mut v = OrdersView::new();
+    v.loaded = true;
+    v.gtt_err = Some("gtt down".into());
+    v.alert_err = Some("alerts down".into());
+    let out = draw(&mut v, &cx, 160, 45);
+    assert!(out.contains("gtt down") && out.contains("alerts down"), "{out}");
+    v.gtt_err = None;
+    v.alert_err = None;
+    let out = draw(&mut v, &cx, 160, 45);
+    assert!(out.contains("No GTT orders") && out.contains("No price alerts"), "{out}");
 }
 
 #[test]
@@ -332,7 +609,8 @@ fn detail_shows_rejection_reason_and_ltp() {
     v.set_sel(idx);
     let out = draw(&mut v, &cx, 160, 45);
     assert!(out.contains("RMS: Margin exceeds"), "{out}");
-    assert!(out.contains("Timeline"));
+    v.detail_scroll = 100;
+    assert!(draw(&mut v, &cx, 160, 45).contains("Timeline"), "scrolling the detail reaches the timeline");
     cx.ticks.clear();
     let mut v = loaded_view();
     v.set_sel(v.visible().iter().position(|i| v.orders[*i].symbol() == "INFY-EQ").unwrap());
@@ -371,15 +649,20 @@ fn states_never_blank() {
 
 #[test]
 fn no_panic_at_any_size() {
-    for (w, h) in [(250u16, 70u16), (1, 1), (10, 3), (30, 8), (60, 12), (79, 23), (149, 31), (151, 29)] {
+    for (w, h) in [(250u16, 70u16), (1, 1), (10, 3), (30, 8), (60, 12), (79, 23), (149, 31), (151, 29), (100, 30)] {
         for tab in Tab::ALL {
-            for focus in [false, true] {
-                let mut v = loaded_view();
-                let mut cx = signed_in();
-                cx.read_only = true;
-                v.set_tab(tab);
-                v.detail_focus = focus;
-                let _ = draw(&mut v, &cx, w, h);
+            for focus in 0..3 {
+                for zoom in [false, true] {
+                    let mut v = loaded_view();
+                    let mut cx = signed_in();
+                    cx.read_only = true;
+                    v.set_tab(tab);
+                    v.detail_focus = focus == 0 && zoom;
+                    v.gtt_detail = focus == 1 && zoom;
+                    v.board.focus = focus;
+                    v.board.zoom = zoom;
+                    let _ = draw(&mut v, &cx, w, h);
+                }
             }
         }
     }

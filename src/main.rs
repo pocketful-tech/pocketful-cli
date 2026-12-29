@@ -3,6 +3,7 @@
 //! stdout carries data (tables, JSON, CSV); notices, hints, warnings and prompts go to stderr.
 //! Exit codes: 0 ok, 1 failure, 2 usage / validation, 130 cancelled.
 
+mod alerts;
 mod app;
 mod cache;
 mod cli;
@@ -15,6 +16,7 @@ mod error;
 mod feed;
 mod http;
 mod instruments;
+mod ipo;
 mod out;
 mod planner;
 mod qr;
@@ -87,6 +89,8 @@ fn dispatch(app: &mut app::App, cmd: Cmd) -> Result<()> {
         Cmd::Exit(a) => cmd_trade::exit(app, a),
         Cmd::Convert(a) => cmd_trade::convert(app, a),
         Cmd::Gtt(c) => cmd_trade::gtt(app, c),
+        Cmd::Alerts => alerts::show(app),
+        Cmd::Ipo(a) => ipo::command(app, a),
         Cmd::Search(a) => cmd_market::search(app, a),
         Cmd::Instrument { symbol } => cmd_market::instrument(app, &symbol),
         Cmd::Ltp { symbols } => cmd_market::ltp(app, &symbols),
