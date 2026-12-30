@@ -33,7 +33,7 @@ pf buy RELIANCE 10 --dry-run   # see the exact request, send nothing
 
 </details>
 
-## Features
+## Features -
 
 | | |
 | --- | --- |
