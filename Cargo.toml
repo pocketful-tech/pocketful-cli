@@ -1,6 +1,6 @@
 [package]
 name = "pocketful-cli"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Fast, single-binary command-line client for Pocketful: login, portfolio, orders, GTT, option chains, history and live streams."
 license = "MIT"

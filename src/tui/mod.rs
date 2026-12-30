@@ -39,9 +39,22 @@ use theme::Theme;
 
 const SHELL: &str = "shell";
 
+/// An error that means the saved session is no longer usable.
+fn session_rejected(e: &crate::error::Error) -> bool {
+    e.session_expired() || matches!(e, crate::error::Error::Session { .. })
+}
+
 /// Global shortcuts shown in help and the footer.
-pub const GLOBAL_KEYS: &[(&str, &str)] =
-    &[("1-7", "workspaces"), ("Ctrl-K /", "search"), ("b / s", "buy / sell"), ("c / o", "chart / chain"), ("t", "theme"), ("?", "help"), ("q", "quit")];
+pub const GLOBAL_KEYS: &[(&str, &str)] = &[
+    ("1-7", "workspaces"),
+    ("Ctrl-K /", "search"),
+    ("b / s", "buy / sell"),
+    ("c / o", "chart / chain"),
+    ("t", "theme"),
+    ("L", "sign out"),
+    ("?", "help"),
+    ("q", "quit"),
+];
 
 struct SessionInfo {
     account: Account,
@@ -231,7 +244,31 @@ impl Shell {
         });
     }
 
+    /// Signed out by the server: drop the account, stop the feed and open the sign-in screen.
+    fn session_lost(&mut self) {
+        self.cx.account = None;
+        self.funds = None;
+        self.funds_at = None;
+        self.cx.feed = FeedCtl::off();
+        self.cx.feed_state = FeedState::Off;
+        self.cx.jobs.reset_sessions();
+        self.cx.toast(Level::Error, "Your session has ended. Sign in again.");
+        if self.modal.as_ref().map(|m| m.id() != login::ID).unwrap_or(true) {
+            login::open_login(&mut self.cx);
+        }
+    }
+
     fn on_bus(&mut self, m: Bus) {
+        // The server rejected the saved token (401 / INVALID TOKEN): go back to sign-in instead of leaving
+        // every pane on an error. The worker has already marked the profile expired.
+        if let Bus::Job(done) = &m
+            && done.owner != login::ID
+            && done.tag != "session"
+            && self.cx.account.is_some()
+            && matches!(&done.result, Err(e) if session_rejected(e))
+        {
+            self.session_lost();
+        }
         match m {
             Bus::Job(done) if done.owner == SHELL => {
                 if done.tag == "market" {
@@ -368,6 +405,15 @@ impl Shell {
             }
             KeyCode::Char('q') => {
                 self.cx.quit();
+                return;
+            }
+            // Shift-L: sign out (asks first). Signed out already: open the sign-in screen.
+            KeyCode::Char('L') if !ctrl => {
+                if self.cx.account.is_some() {
+                    palette::sign_out(&mut self.cx);
+                } else {
+                    login::open_login(&mut self.cx);
+                }
                 return;
             }
             _ => {}
@@ -612,7 +658,9 @@ impl Shell {
     fn draw_footer(&self, f: &mut Frame, r: Rect, t: &Theme) {
         f.render_widget(Block::new().style(Style::new().bg(t.surface)), r);
         let view = self.views[self.active.index()].hints();
-        let hints = fit_hints(&view, FOOTER_OPTIONAL, FOOTER_MUST, r.width as usize);
+        // "L sign out" only means something while signed in.
+        let optional: Vec<_> = FOOTER_OPTIONAL.iter().copied().filter(|(k, _)| *k != "L" || self.cx.account.is_some()).collect();
+        let hints = fit_hints(&view, &optional, FOOTER_MUST, r.width as usize);
         f.render_widget(Paragraph::new(widgets::hint_line(t, &hints)), r);
     }
 
@@ -739,7 +787,7 @@ fn fit_header(mut items: Vec<HeaderItem>, avail: usize, t: &Theme) -> Line<'stat
 }
 
 /// Hints that are always shown last, then the ones that go when the line is short.
-const FOOTER_OPTIONAL: &[(&str, &str)] = &[("/", "search"), ("t", "theme"), ("1-7", "workspaces")];
+const FOOTER_OPTIONAL: &[(&str, &str)] = &[("/", "search"), ("t", "theme"), ("1-7", "workspaces"), ("L", "sign out")];
 const FOOTER_MUST: &[(&str, &str)] = &[("?", "help"), ("q", "quit")];
 
 /// The footer: the view's hints, then optional global hints, then the must-haves, cut so the whole line fits `width`
@@ -810,6 +858,37 @@ mod tests {
     fn press(shell: &mut Shell, c: KeyCode) {
         shell.on_key(KeyEvent::new(c, KeyModifiers::NONE));
         shell.apply();
+    }
+
+    #[test]
+    fn shift_l_signs_out() {
+        let mut shell = test_shell(Ws::Market);
+        press(&mut shell, KeyCode::Char('L'));
+        // Read-only test profile: our own sign-out dialog, asking first.
+        assert!(shell.modal.is_some());
+        let s = widgets::snapshot(120, 30, |f| shell.draw(f));
+        assert!(s.contains("Sign out"), "{s}");
+        // Signed out: L opens the sign-in screen instead.
+        let mut shell = test_shell(Ws::Market);
+        shell.cx.account = None;
+        press(&mut shell, KeyCode::Char('L'));
+        assert_eq!(shell.modal.as_ref().map(|m| m.id()), Some(login::ID));
+    }
+
+    #[test]
+    fn rejected_token_opens_sign_in() {
+        use crate::error::Error;
+        let mut shell = test_shell(Ws::Overview);
+        // An ordinary failure keeps the session.
+        let other = Error::Api { status: 500, code: None, message: "Server busy".into(), body: None, transport: None };
+        shell.on_bus(Bus::Job(core::JobDone { owner: SHELL, tag: "funds".into(), result: Err(other) }));
+        assert!(shell.cx.account.is_some() && shell.modal.is_none());
+        // INVALID TOKEN from any job: signed out, sign-in screen open.
+        let bad = Error::Api { status: 401, code: None, message: "INVALID TOKEN".into(), body: None, transport: None };
+        shell.on_bus(Bus::Job(core::JobDone { owner: SHELL, tag: "funds".into(), result: Err(bad) }));
+        assert!(shell.cx.account.is_none());
+        assert_eq!(shell.modal.as_ref().map(|m| m.id()), Some(login::ID));
+        assert!(shell.cx.toasts.iter().any(|t| t.text.contains("Sign in again")));
     }
 
     #[test]

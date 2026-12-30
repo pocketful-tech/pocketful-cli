@@ -45,6 +45,9 @@ pub struct Profile {
     /// Blocks every write for this profile.
     #[serde(default, skip_serializing_if = "is_false")]
     pub read_only: bool,
+    /// The token came from a QR sign-in that the server only accepts without P-DeviceId (like the web app).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_device_id: bool,
 }
 
 fn is_false(b: &bool) -> bool {

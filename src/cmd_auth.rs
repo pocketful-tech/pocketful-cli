@@ -202,11 +202,126 @@ fn qr_login(app: &mut App, read_only: bool) -> Result<()> {
     finish_login(app, &approved.token, &approved.client_id, "", None, read_only, true)
 }
 
-fn finish_login(app: &mut App, token: &str, client_id: &str, name: &str, email: Option<String>, read_only: bool, validate: bool) -> Result<()> {
+/// Check a token from a QR sign-in. Returns true when the server accepts it only without P-DeviceId: the web app
+/// sends none, and the token the Pocketful app approves can be tied to that. Never marks the profile expired.
+pub(crate) fn check_qr_token(app: &mut App, token: &str, client_id: &str) -> Result<bool> {
     app.api().set_session(Some(token.to_string()), Some(client_id.to_string()));
-    if validate {
-        app.api().get("v3/authapis/validateToken", Opts::default().q("token", token).q("userId", client_id))?;
+    // validateToken first (what the web app calls), with and without the device id; each retry waits a second,
+    // because the web app checks a moment after the approval, not instantly. Then the profile endpoint, which
+    // proves the token works for real calls even if validateToken disagrees.
+    let attempts: [(&str, bool, u64); 5] =
+        [("validateToken", true, 0), ("validateToken", false, 1), ("validateToken", true, 1), ("getProfile", true, 0), ("getProfile", false, 0)];
+    let mut log = Vec::new();
+    let mut first: Option<Error> = None;
+    let mut accepted = None;
+    for (what, with_device, wait) in attempts {
+        std::thread::sleep(Duration::from_secs(wait));
+        app.api().send_device.set(with_device);
+        let r = if what == "validateToken" {
+            app.api().get("v3/authapis/validateToken", Opts::default().q("token", token).q("userId", client_id))
+        } else {
+            app.api().post("v1/user/profile/getProfile", &json!({"clientId": client_id}))
+        };
+        match r {
+            Ok(_) => {
+                log.push(json!({"call": what, "deviceId": with_device, "ok": true}));
+                accepted = Some(!with_device);
+                break;
+            }
+            Err(e) => {
+                let (status, code) = match &e {
+                    Error::Api { status, code, .. } => (*status, code.clone()),
+                    _ => (0, None),
+                };
+                log.push(json!({"call": what, "deviceId": with_device, "ok": false, "status": status, "code": code, "message": e.to_string()}));
+                // Anything but a token rejection (network, 5xx) is not worth retrying.
+                if !e.session_expired() {
+                    app.api().expired.set(false);
+                    app.api().send_device.set(true);
+                    write_qr_report(token, client_id, &log);
+                    return Err(e);
+                }
+                first.get_or_insert(e);
+            }
+        }
     }
+    // A rejected QR token says nothing about the profile's saved session.
+    app.api().expired.set(false);
+    match accepted {
+        Some(no_device) => {
+            if log.len() > 1 {
+                write_qr_report(token, client_id, &log);
+            }
+            Ok(no_device)
+        }
+        None => {
+            app.api().send_device.set(true);
+            let path = write_qr_report(token, client_id, &log);
+            let first = first.map(|e| e.to_string()).unwrap_or_default();
+            Err(Error::hinted(
+                "QrRejected",
+                format!("Pocketful did not accept the QR sign-in ({first})"),
+                match path {
+                    Some(p) => format!("use your password or an email code; details (no secrets) in {}", p.display()),
+                    None => "use your password or an email code instead".into(),
+                },
+            ))
+        }
+    }
+}
+
+/// What a QR sign-in looked like, without any secret: frame field names, token shape and JWT claim names,
+/// and each server answer. Written to `qr-debug.json` in the config folder for troubleshooting.
+fn write_qr_report(token: &str, client_id: &str, attempts: &[Value]) -> Option<std::path::PathBuf> {
+    let mut jwt = Value::Null;
+    let parts: Vec<&str> = token.split('.').collect();
+    if parts.len() == 3 {
+        let names = |i: usize| -> Value {
+            crate::qr::b64_decode(parts[i])
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .and_then(|v| v.as_object().cloned())
+                .map(|o| {
+                    let mut out = serde_json::Map::new();
+                    for (k, v) in o {
+                        // Times and the algorithm are safe to keep; everything else is reduced to its type.
+                        let keep = matches!(k.as_str(), "exp" | "iat" | "nbf" | "alg" | "typ");
+                        out.insert(k, if keep { v } else { json!(type_name(&v)) });
+                    }
+                    Value::Object(out)
+                })
+                .unwrap_or(Value::Null)
+        };
+        jwt = json!({"header": names(0), "claims": names(1)});
+    }
+    let report = json!({
+        "version": crate::http::VERSION,
+        "at": crate::util::now_ms() / 1000,
+        "clientIdLength": client_id.len(),
+        "frame": crate::qr::last_approval_shape(),
+        "token": {"length": token.len(), "dots": token.matches('.').count(), "whitespace": token.chars().any(char::is_whitespace), "jwt": jwt},
+        "attempts": attempts,
+    });
+    let path = config::config_dir().join("qr-debug.json");
+    std::fs::create_dir_all(config::config_dir()).ok()?;
+    std::fs::write(&path, serde_json::to_string_pretty(&report).ok()?).ok()?;
+    Some(path)
+}
+
+fn type_name(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "bool",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+fn finish_login(app: &mut App, token: &str, client_id: &str, name: &str, email: Option<String>, read_only: bool, validate: bool) -> Result<()> {
+    let no_device = if validate { check_qr_token(app, token, client_id)? } else { false };
+    app.api().set_session(Some(token.to_string()), Some(client_id.to_string()));
+    app.api().send_device.set(!no_device);
     let mut name = name.to_string();
     let mut email = email;
     if (name.is_empty() || email.is_none())
@@ -228,6 +343,7 @@ fn finish_login(app: &mut App, token: &str, client_id: &str, name: &str, email: 
     p.email = email;
     p.logged_in_at = Some(crate::util::ist_datetime(crate::util::now_ms()));
     p.expired = false;
+    p.no_device_id = no_device;
     if read_only {
         p.read_only = true;
     }

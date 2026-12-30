@@ -4,6 +4,17 @@ All notable changes to Pocketful CLI are listed here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-30
+
+### Added
+
+- `L` (Shift-L) in the terminal signs out, after asking. When signed out it opens the sign-in screen.
+
+### Fixed
+
+- The terminal now opens the sign-in screen as soon as the server rejects the saved session, instead of showing "auth failed" in every pane.
+- QR sign-in: when the server rejects the scanned token, `pf` retries without the device id and after a short wait, then tries the profile endpoint. If the token is still rejected, the error points to `qr-debug.json` in the config folder: a report with field names and server answers only, no secrets.
+
 ## [0.1.1] - 2026-12-29
 
 ### Added
@@ -42,6 +53,7 @@ First public release.
 - Single binaries for Windows, Linux (static musl) and macOS, on x64 and ARM64.
 - One-line installers that check SHA-256 hashes.
 
-[Unreleased]: https://github.com/pocketful-tech/pocketful-cli/compare/pf-v0.1.1...HEAD
+[Unreleased]: https://github.com/pocketful-tech/pocketful-cli/compare/pf-v0.1.2...HEAD
+[0.1.2]: https://github.com/pocketful-tech/pocketful-cli/compare/pf-v0.1.1...pf-v0.1.2
 [0.1.1]: https://github.com/pocketful-tech/pocketful-cli/compare/pf-v0.1.0...pf-v0.1.1
 [0.1.0]: https://github.com/pocketful-tech/pocketful-cli/releases/tag/pf-v0.1.0

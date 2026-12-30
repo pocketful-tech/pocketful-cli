@@ -43,6 +43,8 @@ pub struct Api {
     debug: bool,
     /// Set when the server rejected our token (the caller marks the profile expired).
     pub expired: Cell<bool>,
+    /// Send P-DeviceId (off for QR tokens the server only accepts without one).
+    pub send_device: Cell<bool>,
 }
 
 pub fn encode(s: &str) -> String {
@@ -107,6 +109,7 @@ impl Api {
             client_id: RefCell::new(None),
             debug,
             expired: Cell::new(false),
+            send_device: Cell::new(true),
         }
     }
 
@@ -143,9 +146,11 @@ impl Api {
             ("Accept".into(), "application/json".into()),
             ("P-DeviceType".into(), platform.into()),
             ("P-Platform".into(), platform.into()),
-            ("P-DeviceId".into(), self.device_id.clone()),
             ("P-ClientVersion".into(), VERSION.into()),
         ];
+        if self.send_device.get() || opts.login {
+            headers.push(("P-DeviceId".into(), self.device_id.clone()));
+        }
         if let Some(c) = self.client_id.borrow().as_ref() {
             headers.push(("ClientId".into(), c.clone()));
         }

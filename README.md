@@ -112,6 +112,7 @@ Press `?` in the terminal to see the keys for the current screen.
 | `,` `.` | Previous / next chart interval |
 | `+` `-` | Zoom a chart |
 | `t` | Theme picker (also in search: type "theme") |
+| `L` (Shift-L) | Sign out (asks first); when signed out, opens sign-in |
 | `q` or `Ctrl-C` | Quit |
 
 Full list: [Terminal guide](docs/terminal.md).

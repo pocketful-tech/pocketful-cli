@@ -7,7 +7,7 @@
 
 use crate::error::{Error, Result};
 use crate::feed::{Msg, Ws};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 pub fn b64_decode(input: &str) -> Option<Vec<u8>> {
@@ -158,6 +158,49 @@ pub fn render(grid: &[Vec<bool>], ansi: bool) -> String {
     out
 }
 
+/// The token without a leading "Bearer " (any letter case) or surrounding space.
+pub fn strip_bearer(token: &str) -> String {
+    let t = token.trim();
+    match t.get(..7) {
+        Some(p) if p.eq_ignore_ascii_case("bearer ") => t[7..].trim().to_string(),
+        _ => t.to_string(),
+    }
+}
+
+static LAST_APPROVAL: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+/// Remember the shape (never the values) of an approval frame, for `qr-debug.json`.
+pub fn note_approval(msg: &Value) {
+    let Some(o) = msg.as_object() else { return };
+    let mut shape = serde_json::Map::new();
+    for (k, v) in o {
+        let d = match v {
+            Value::String(t) => json!({
+                "string": t.len(),
+                "bearerPrefix": t.starts_with("Bearer "),
+                "otherPrefix": t.get(..7).map(|p| p.eq_ignore_ascii_case("bearer ") && p != "Bearer ").unwrap_or(false),
+                "dots": t.matches('.').count(),
+                "edgeSpace": t.trim() != t,
+            }),
+            Value::Object(m) => json!({"object": m.keys().collect::<Vec<_>>()}),
+            other => json!(match other {
+                Value::Null => "null",
+                Value::Bool(_) => "bool",
+                Value::Number(_) => "number",
+                _ => "array",
+            }),
+        };
+        shape.insert(k.clone(), d);
+    }
+    if let Ok(mut g) = LAST_APPROVAL.lock() {
+        *g = Some(Value::Object(shape));
+    }
+}
+
+pub fn last_approval_shape() -> Value {
+    LAST_APPROVAL.lock().ok().and_then(|g| g.clone()).unwrap_or(Value::Null)
+}
+
 pub struct Approved {
     pub token: String,
     pub client_id: String,
@@ -192,12 +235,13 @@ pub fn login(url: &str, ansi: bool, timeout: Duration, mut show: impl FnMut(Opti
             .or_else(|| token.as_deref().and_then(client_id_from_jwt));
         // The approval frame can carry an empty qrCodeBase64: check the token first.
         if let (Some(token), Some(id)) = (token, id) {
+            note_approval(&msg);
             ws.close();
             if id.contains('@') {
                 return Err(Error::other("GuestAccount", "This QR belongs to a guest account; trading login is not available for it."));
             }
             let token = token.trim();
-            let token = token.strip_prefix("Bearer ").unwrap_or(token).trim().to_string();
+            let token = crate::qr::strip_bearer(token);
             return Ok(Approved { token, client_id: id.to_ascii_uppercase() });
         }
         if msg.get("connectionStatus").and_then(Value::as_str) == Some("CONNECTED") {
@@ -228,6 +272,17 @@ mod tests {
         assert_eq!(b64_decode("aGVsbG8=").unwrap(), b"hello");
         assert_eq!(b64_decode("aGVsbG8").unwrap(), b"hello");
         assert!(b64_decode("a*b").is_none());
+    }
+
+    #[test]
+    fn bearer_and_frame_shape() {
+        assert_eq!(strip_bearer(" Bearer abc "), "abc");
+        assert_eq!(strip_bearer("bearer abc"), "abc");
+        assert_eq!(strip_bearer("abc"), "abc");
+        note_approval(&json!({"authToken": "Bearer s3cret.part.two", "clientId": "AB12", "twoFAToken": "zz"}));
+        let shape = last_approval_shape().to_string();
+        assert!(shape.contains("authToken") && shape.contains("\"bearerPrefix\":true"));
+        assert!(!shape.contains("s3cret") && !shape.contains("AB12"));
     }
 
     #[test]

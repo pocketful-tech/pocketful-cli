@@ -42,6 +42,7 @@ Dialogs (search, help, order ticket, confirmations, sign-in) open on top of the 
 | `c` | Open the selected instrument in Chart |
 | `o` | Open the selected instrument's option chain |
 | `t` or `T` | Theme picker |
+| `L` (Shift-L) | Sign out of this profile (asks first). When signed out, opens the sign-in screen |
 | `?` | Help for the focused pane |
 | `q` | Quit |
 | `Ctrl-C` | Quit, from anywhere (even inside a dialog or a text field) |
@@ -341,7 +342,7 @@ With an empty box the list shows your recent searches (this session only, the la
 | Theme: `<name>` | Set and save a theme |
 | Choose theme... | Open the theme picker (`t`) |
 | Reload session | Re-check the saved session and restart the live feed |
-| Sign out | Ask, then forget the saved token (same as `pf logout`). Allowed on read-only profiles |
+| Sign out (`L`) | Ask, then forget the saved token (same as `pf logout`). Allowed on read-only profiles |
 | Quit | Leave |
 
 ## Themes

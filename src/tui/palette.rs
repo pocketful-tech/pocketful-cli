@@ -84,7 +84,7 @@ pub(crate) fn all_commands() -> Vec<Command> {
     v.push(Command { label: "Choose theme...".into(), hint: "t".into(), cmd: Cmd::ThemePicker });
     v.push(Command { label: "Reload session".into(), hint: String::new(), cmd: Cmd::Reload });
     v.push(Command { label: "Sign in".into(), hint: String::new(), cmd: Cmd::SignIn });
-    v.push(Command { label: "Sign out".into(), hint: String::new(), cmd: Cmd::SignOut });
+    v.push(Command { label: "Sign out".into(), hint: "L".into(), cmd: Cmd::SignOut });
     v.push(Command { label: "Quit".into(), hint: "q".into(), cmd: Cmd::Quit });
     v
 }
@@ -562,7 +562,7 @@ fn row_line(row: &Row, t: &Theme, width: usize, selected: bool) -> Line<'static>
 /* ------------------------------------------------------------------ sign out */
 
 /// Ask, then clear the saved token the way `pf logout` does and re-check the session.
-fn sign_out(cx: &mut Cx) {
+pub(crate) fn sign_out(cx: &mut Cx) {
     if cx.read_only {
         // `cx.confirm` refuses on read-only profiles; signing out is always allowed, so ask in our own dialog.
         cx.open(Box::new(SignOut::new(false, cx)));

@@ -29,7 +29,7 @@ use ratatui::widgets::{Paragraph, Wrap};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-const ID: &str = "login";
+pub(crate) const ID: &str = "login";
 const PIN_QUESTION_ID: &str = "22";
 const QR_TIMEOUT: Duration = Duration::from_secs(300);
 const QR_REFRESH: Duration = Duration::from_secs(60);
@@ -172,10 +172,9 @@ static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 /// Same effect as `cmd_auth::finish_login`: profile fields, keyring / file token, config saved. No output.
 fn store_session(app: &mut App, token: &str, client_id: &str, name: &str, email: Option<String>, validate: bool) -> Result<Out> {
+    let no_device = if validate { crate::cmd_auth::check_qr_token(app, token, client_id)? } else { false };
     app.api().set_session(Some(token.to_string()), Some(client_id.to_string()));
-    if validate {
-        app.api().get("v3/authapis/validateToken", Opts::default().q("token", token).q("userId", client_id))?;
-    }
+    app.api().send_device.set(!no_device);
     let mut name = name.to_string();
     let mut email = email;
     if (name.is_empty() || email.is_none())
@@ -197,6 +196,7 @@ fn store_session(app: &mut App, token: &str, client_id: &str, name: &str, email:
     p.email = email;
     p.logged_in_at = Some(crate::util::ist_datetime(crate::util::now_ms()));
     p.expired = false;
+    p.no_device_id = no_device;
     if READ_ONLY.load(std::sync::atomic::Ordering::SeqCst) {
         p.read_only = true;
     }
@@ -230,8 +230,9 @@ fn classify_qr(msg: &Value) -> QrMsg {
     let id =
         ["clientId", "clientCode"].iter().map(|k| s(msg.get(*k))).find(|t| !t.is_empty()).or_else(|| token.as_deref().and_then(crate::qr::client_id_from_jwt));
     if let (Some(token), Some(id)) = (token, id) {
+        crate::qr::note_approval(msg);
         let token = token.trim();
-        let token = token.strip_prefix("Bearer ").unwrap_or(token).trim().to_string();
+        let token = crate::qr::strip_bearer(token);
         return QrMsg::Approved { token, id: id.to_ascii_uppercase() };
     }
     if msg.get("connectionStatus").and_then(Value::as_str) == Some("CONNECTED") {

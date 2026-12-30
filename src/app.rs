@@ -66,6 +66,7 @@ impl App {
             let base = self.api_base();
             let dev = self.device_id();
             let api = Api::new(&base, &dev, Duration::from_secs(self.g.timeout.max(1)), self.g.debug);
+            api.send_device.set(!self.cfg.profiles.get(&self.profile).map(|p| p.no_device_id).unwrap_or(false));
             let _ = self.api.set(api);
         }
         self.api.get().expect("api")
